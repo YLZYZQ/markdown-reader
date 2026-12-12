@@ -1,7 +1,7 @@
 'use strict';
 
 // 主进程：窗口、菜单、文件读写和未保存内容保护。
-const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, net, shell, screen } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, net, powerMonitor, shell, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -24,7 +24,7 @@ const { resolveSaveChord } = require('./lib/save-chord');
 const { loadPreferences, savePreferences, sanitizePreferences, boundsIntersectDisplay } = require('./lib/preferences');
 const { addRecentEntry, loadRecent, saveRecent } = require('./lib/recent');
 const { clearSessionBackup, readSessionBackups, writeSessionBackup } = require('./lib/session-backup');
-const { fetchLatestRelease, isNewerVersion } = require('./lib/update-checker');
+const { fetchLatestRelease, isNewerVersion, nextUpdateDelay } = require('./lib/update-checker');
 const { formatMenuLabel, getMenuLabels, MENU_LANGUAGES } = require('./lib/menu-labels');
 const appI18n = require('./lib/app-i18n');
 const { installPersonalFiles, assetDirectory, imageUrl } = require('./lib/personal-files');
@@ -39,8 +39,8 @@ let helpWindow = null;
 let helpWindowWebContentsId = null;
 let requestedHelpSection = 'guide';
 let automaticUpdateCheckTimer = null;
-let updateCheckInFlight = false;
-const AUTOMATIC_UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+let updateCheckInFlight = null;
+let lastUpdateFailureAt = 0;
 const initialStartupDocumentPath = parseFileArg(process.argv);
 let deferredOpenFilePath = null;
 
@@ -108,7 +108,11 @@ function updatePreferences(patch) {
   preferences = sanitizePreferences({ ...preferences, ...patch });
   if (preferencesSaveTimer) clearTimeout(preferencesSaveTimer);
   preferencesSaveTimer = setTimeout(flushPreferences, 300);
-  if (menuBuilt && ('theme' in patch || 'menuLanguage' in patch || 'autoSave' in patch)) buildMenu();
+  if (menuBuilt && ('theme' in patch || 'menuLanguage' in patch || 'autoSave' in patch || 'updateCheckEnabled' in patch)) buildMenu();
+  if ('updateCheckEnabled' in patch) {
+    scheduleAutomaticUpdateCheck();
+    sendUpdateState();
+  }
   if ('autoSave' in patch) {
     for (const context of windowContexts.values()) {
       context.window.webContents.send('editor:command', 'autoSaveChanged', { enabled: preferences.autoSave });
@@ -164,73 +168,91 @@ function showMessageBoxSafe(window, options) {
   return window && !window.isDestroyed() ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);
 }
 
-async function checkForUpdates({ automatic = false } = {}) {
-  if (updateCheckInFlight) return;
-  const t = getMenuLabels(preferences.menuLanguage);
-  updateCheckInFlight = true;
-  try {
-    const latest = await fetchLatestRelease({ fetchImpl: net.fetch, timeoutMs: 8000 });
-    updatePreferences({ lastUpdateCheckAt: Date.now() });
+function updateState() {
+  return {
+    version: app.getVersion(),
+    enabled: preferences.updateCheckEnabled,
+    lastCheckAt: preferences.lastUpdateCheckAt,
+    checking: Boolean(updateCheckInFlight),
+    failed: Boolean(lastUpdateFailureAt)
+  };
+}
 
-    if (!isNewerVersion(latest.version, app.getVersion())) {
-      if (!automatic) {
-        await showMessageBoxSafe(currentWindow(), {
-          type: 'info',
-          title: t.upToDateTitle,
-          message: t.upToDateMessage,
-          detail: `${t.currentVersion}：v${app.getVersion()}\n${t.latestVersion}：v${latest.version}`,
-          buttons: ['OK'],
-          defaultId: 0,
-          noLink: true
-        });
-      }
-      return;
-    }
-
-    const detailParts = [
-      `${t.currentVersion}：v${app.getVersion()}`,
-      `${t.latestVersion}：v${latest.version}`,
-      '',
-      t.updateActionHint
-    ];
-    if (latest.notes) detailParts.splice(2, 0, '', `${t.releaseNotes}：\n${latest.notes}`);
-
-    const result = await showMessageBoxSafe(currentWindow(), {
-      type: 'info',
-      title: t.updateTitle,
-      message: formatMenuLabel(t.updateMessage, { version: latest.version }),
-      detail: detailParts.join('\n'),
-      buttons: [t.viewRelease, t.later],
-      defaultId: 0,
-      cancelId: 1,
-      noLink: true
-    });
-    if (result.response === 0) await openExternalUrl(latest.releasesUrl);
-  } catch (error) {
-    console.warn('检查更新失败:', error?.message || error);
-    if (!automatic) {
-      await showMessageBoxSafe(currentWindow(), {
-        type: 'warning',
-        title: t.checkFailedTitle,
-        message: t.checkFailedMessage,
-        detail: t.checkFailedDetail,
-        buttons: ['OK'],
-        defaultId: 0,
-        noLink: true
-      });
-    }
-  } finally {
-    updateCheckInFlight = false;
+function sendUpdateState() {
+  const state = updateState();
+  for (const { window } of windowContexts.values()) {
+    if (!window.isDestroyed()) window.webContents.send('updates:state', state);
   }
 }
 
+async function checkForUpdates({ automatic = false } = {}) {
+  // 用户在后台请求期间按下检查时，复用请求并保证同版或失败也会有反馈。
+  if (updateCheckInFlight) {
+    if (!automatic) updateCheckInFlight.manual = true;
+    return;
+  }
+  const request = { manual: !automatic };
+  updateCheckInFlight = request;
+  cancelAutomaticUpdateCheck();
+  sendUpdateState();
+  let latest;
+  try {
+    latest = await fetchLatestRelease({ fetchImpl: net.fetch, timeoutMs: 8000 });
+    lastUpdateFailureAt = 0;
+    updatePreferences({ lastUpdateCheckAt: Date.now() });
+  } catch (error) {
+    lastUpdateFailureAt = Date.now();
+    console.warn('检查更新失败:', error?.message || error);
+  } finally {
+    updateCheckInFlight = null;
+    scheduleAutomaticUpdateCheck();
+    sendUpdateState();
+  }
+
+  const parent = currentWindow();
+  if (!parent || (!request.manual && !preferences.updateCheckEnabled)) return;
+  const t = getMenuLabels(preferences.menuLanguage);
+  const versions = latest && `${t.currentVersion}：v${app.getVersion()}\n${t.latestVersion}：v${latest.version}`;
+  if (!latest || !isNewerVersion(latest.version, app.getVersion())) {
+    if (!request.manual) return;
+    await showMessageBoxSafe(parent, {
+      type: latest ? 'info' : 'warning',
+      title: latest ? t.upToDateTitle : t.checkFailedTitle,
+      message: latest ? t.upToDateMessage : t.checkFailedMessage,
+      detail: latest ? versions : t.checkFailedDetail,
+      buttons: ['OK'],
+      defaultId: 0,
+      noLink: true
+    });
+    return;
+  }
+
+  const notes = latest.notes && `${t.releaseNotes}：\n${latest.notes}`;
+  const result = await showMessageBoxSafe(parent, {
+    type: 'info',
+    title: t.updateTitle,
+    message: formatMenuLabel(t.updateMessage, { version: latest.version }),
+    detail: [versions, notes, t.updateActionHint].filter(Boolean).join('\n\n'),
+    buttons: [t.viewRelease, t.later],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true
+  });
+  if (result.response === 0) await openExternalUrl(latest.releasesUrl);
+}
+
+function cancelAutomaticUpdateCheck() {
+  clearTimeout(automaticUpdateCheckTimer);
+  automaticUpdateCheckTimer = null;
+}
+
 function scheduleAutomaticUpdateCheck() {
-  if (automaticUpdateCheckTimer || !preferences.updateCheckEnabled) return;
-  if (preferences.lastUpdateCheckAt + AUTOMATIC_UPDATE_CHECK_INTERVAL_MS > Date.now()) return;
+  cancelAutomaticUpdateCheck();
+  if (!preferences.updateCheckEnabled || updateCheckInFlight) return;
   automaticUpdateCheckTimer = setTimeout(() => {
     automaticUpdateCheckTimer = null;
-    void checkForUpdates({ automatic: true });
-  }, 3000);
+    if (preferences.updateCheckEnabled && currentWindow()) void checkForUpdates({ automatic: true });
+  }, nextUpdateDelay(preferences.lastUpdateCheckAt, lastUpdateFailureAt));
 }
 
 function currentWindow() {
@@ -467,7 +489,7 @@ function createWindow(startupDocumentPath = null, recovery = null, restoreTabs =
     height,
     minWidth: 720,
     minHeight: 500,
-    autoHideMenuBar: true,
+    autoHideMenuBar: false,
     x,
     y,
     backgroundColor: themeBackgroundColor(resolvedTheme()),
@@ -610,7 +632,9 @@ ipcMain.handle('startup:takeDocument', async (event) => {
 
 ipcMain.on('app:rendererReady', (event) => {
   const context = getWindowContext(event);
-  if (context) context.rendererReady = true;
+  if (!context) return;
+  context.rendererReady = true;
+  event.reply('updates:state', updateState());
 });
 
 // Only the active tab owns the watcher. Park the exact disk baseline, never
@@ -832,6 +856,10 @@ ipcMain.on('document:stopWatching', (event) => {
 ipcMain.handle('prefs:getAll', (event) => {
   if (!isCurrentRenderer(event)) return { ...require('./lib/preferences').DEFAULT_PREFERENCES };
   return { ...preferences };
+});
+
+ipcMain.handle('updates:check', event => {
+  if (isCurrentRenderer(event)) return checkForUpdates();
 });
 
 ipcMain.on('prefs:set', (event, patch) => {
@@ -1355,16 +1383,7 @@ function buildMenu() {
           label: t.automaticUpdateCheck,
           type: 'checkbox',
           checked: preferences.updateCheckEnabled,
-          click: () => {
-            const enabled = !preferences.updateCheckEnabled;
-            updatePreferences({ updateCheckEnabled: enabled });
-            if (enabled) {
-              scheduleAutomaticUpdateCheck();
-            } else if (automaticUpdateCheckTimer) {
-              clearTimeout(automaticUpdateCheckTimer);
-              automaticUpdateCheckTimer = null;
-            }
-          }
+          click: () => updatePreferences({ updateCheckEnabled: !preferences.updateCheckEnabled })
         },
         {
           label: t.guide,
@@ -1469,6 +1488,7 @@ if (!app.requestSingleInstanceLock()) {
     deferredOpenFilePath = null;
     buildMenu();
     scheduleAutomaticUpdateCheck();
+    powerMonitor.on('resume', scheduleAutomaticUpdateCheck);
 
     nativeTheme.on('updated', () => {
       const theme = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
@@ -1480,15 +1500,13 @@ if (!app.requestSingleInstanceLock()) {
 
     app.on('activate', () => {
       if (windowContexts.size === 0) createWindow();
+      scheduleAutomaticUpdateCheck();
     });
 
     app.on('will-quit', () => {
       flushPreferences();
       flushRecent();
-      if (automaticUpdateCheckTimer) {
-        clearTimeout(automaticUpdateCheckTimer);
-        automaticUpdateCheckTimer = null;
-      }
+      cancelAutomaticUpdateCheck();
     });
   });
 

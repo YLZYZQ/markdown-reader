@@ -7,6 +7,27 @@ window.PersonalUI = (() => {
   const store = (name, value) => localStorage.setItem('md-reader.' + name, value);
   const more = el('more-panel');
   const panel = el('preferences');
+  let updates = null;
+
+  function showUpdateState(state) {
+    if (!state) return;
+    updates = state;
+    const version = 'v' + state.version;
+    const menuVersion = more.querySelector('#menu-check-updates span');
+    if (menuVersion) menuVersion.textContent = version;
+    const status = el('pref-update-status');
+    if (!status) return;
+    el('pref-update-version').textContent = t('当前版本 ', 'Current version ') + version;
+    el('pref-updateCheckEnabled').checked = state.enabled;
+    const time = state.lastCheckAt && new Date(state.lastCheckAt).toLocaleString(document.documentElement.lang, {
+      dateStyle: 'medium', timeStyle: 'short'
+    });
+    const previous = time ? t('上次成功检查 ', 'Last successful check · ') + time : '';
+    if (state.checking) status.textContent = t('正在检查更新…', 'Checking for updates…');
+    else if (state.failed) status.textContent = [t('检查失败，请稍后重试。', 'Check failed. Try again later.'), previous].filter(Boolean).join(' ');
+    else status.textContent = previous || t('尚未检查更新', 'No checks yet');
+  }
+
   const icons = {
     sidebar: 'M4 4h16v16H4z M10 4v16', plus: 'M5 12h14 M12 5v14',
     folder: 'M3 19V5h6l2 3h9v3 M3 19l3-8h16l-3 8H3z',
@@ -90,6 +111,7 @@ window.PersonalUI = (() => {
       b.append(label, k);
       b.onclick = () => { closeMore(); action(); };
       more.append(b);
+      return b;
     };
     const sep = () => more.append(document.createElement('hr'));
     row(t('快速打开','Quick open'), 'Ctrl+P', window.Library.quick);
@@ -105,6 +127,7 @@ window.PersonalUI = (() => {
     sep();
     row(t('专注模式','Focus mode'), 'F8', () => readingTools.toggleFocus());
     row(t('切换主题','Switch theme'), 'Ctrl+Shift+T', toggleTheme);
+    row(t('检查更新','Check for updates'), updates ? 'v' + updates.version : '', window.api.checkForUpdates).id = 'menu-check-updates';
     row(t('设置','Settings'), 'Ctrl+,', settings);
     more.hidden = false;
     el('btn-more').setAttribute('aria-expanded', 'true');
@@ -226,12 +249,35 @@ window.PersonalUI = (() => {
         e.currentTarget.textContent = t('已清除','Cleared');
       });
     });
+    section(t('更新', 'Updates'), () => {
+      const row = document.createElement('div');
+      row.className = 'update-version';
+      const info = document.createElement('div');
+      const version = document.createElement('span');
+      version.id = 'pref-update-version';
+      const status = document.createElement('small');
+      status.id = 'pref-update-status';
+      status.setAttribute('role', 'status');
+      info.append(version, status);
+      const check = document.createElement('button');
+      check.id = 'pref-check-updates';
+      check.textContent = t('检查更新', 'Check for updates');
+      check.onclick = () => window.api.checkForUpdates();
+      row.append(info, check);
+      fields.append(row);
+      control(t('自动检查更新', 'Check automatically for updates'), 'updateCheckEnabled', null,
+        updates?.enabled ?? true, enabled => window.api.setPreference({ updateCheckEnabled: enabled }),
+        t('每 24 小时检查一次 GitHub 稳定版。发现新版时提醒，不自动下载安装。',
+          'Check GitHub for stable releases every 24 hours. Updates are never downloaded or installed automatically.'));
+      showUpdateState(updates);
+    });
     sections.firstElementChild.click();
     panel.showModal();
   }
 
   function setup() {
     language();
+    window.api.onUpdateState(showUpdateState);
     document.body.classList.toggle('black-paper', pref('black') === 'on');
     el('btn-more').onclick = menu;
     el('btn-library').onclick = window.Library.open;

@@ -1,6 +1,6 @@
 {
   "name": "md-reader",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "description": "Markdown阅读器",
   "main": "main.js",
   "author": "",
@@ -34,6 +34,7 @@
     "test:sidebar": "electron test/sidebar-electron.js",
     "test:help": "electron test/help-electron.js",
     "test:menu-language": "electron test/menu-language-electron.js",
+    "test:updates": "electron test/update-electron.js",
     "check": "node scripts/check-code.js",
     "test:all": "node scripts/test-all.js",
     "test:document-lifecycle": "electron test/document-lifecycle-electron.js",

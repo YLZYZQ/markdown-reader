@@ -26,6 +26,7 @@ const ELECTRON_TESTS = Object.freeze([
   'test/sidebar-electron.js',
   'test/help-electron.js',
   'test/menu-language-electron.js',
+  'test/update-electron.js',
   'test/document-lifecycle-electron.js',
   'test/recovery-electron.js',
 ]);

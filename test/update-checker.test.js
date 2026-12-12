@@ -10,9 +10,22 @@ const {
   extractLatestRelease,
   fetchLatestRelease,
   isNewerVersion,
+  nextUpdateDelay,
   normalizeReleaseNotes,
   parseVersion,
 } = require('../lib/update-checker');
+
+test('automatic checks keep the remainder of the day and retry after an outage', () => {
+  const hour = 3_600_000;
+  const now = 100 * hour;
+  assert.equal(nextUpdateDelay(0, 0, now), 3000);
+  assert.equal(nextUpdateDelay(now, 0, now), 24 * hour);
+  assert.equal(nextUpdateDelay(now - 3 * hour, 0, now), 21 * hour);
+  assert.equal(nextUpdateDelay(now - 25 * hour, 0, now), 3000);
+  assert.equal(nextUpdateDelay(now - 25 * hour, now, now), hour);
+  assert.equal(nextUpdateDelay(0, now - hour / 2, now), hour / 2);
+  assert.equal(nextUpdateDelay(now + hour, now + hour, now), 3000);
+});
 
 test('parseVersion accepts release tags and rejects malformed values', () => {
   assert.deepEqual(parseVersion('v1.5.8'), [1, 5, 8]);
@@ -65,6 +78,7 @@ test('fetchLatestRelease sends GitHub API headers and parses stable release', as
     }
   });
   assert.equal(requested.url, RELEASE_API_URL);
+  assert.equal(requested.init.cache, 'no-store');
   assert.equal(requested.init.headers.Accept, 'application/vnd.github+json');
   assert.equal(requested.init.headers['X-GitHub-Api-Version'], '2022-11-28');
   assert.equal(release.version, '1.5.8');

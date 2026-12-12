@@ -99,6 +99,8 @@ button:focus-visible, [tabindex]:focus-visible:not(.ProseMirror) { outline:2px s
   cursor:pointer; border:none; background:none; border-radius:7px; font-size:13px; color:inherit; padding:8px 11px;
 }
 #more-panel button { display:flex; align-items:center; width:100%; justify-content:space-between; }
+@media(max-height:550px) { #more-panel button { padding-block:6px; } }
+@media(max-height:470px) { #more-panel button { padding-block:4px; } }
 #more-panel button span { font-size:11px; color:var(--muted); }
 #more-panel hr { border:none; border-top:1px solid var(--titlebar-border); margin:5px; }
 #more-panel button:hover,#preferences button:hover { background:var(--btn-bg-hover); }
@@ -120,6 +122,11 @@ button:focus-visible, [tabindex]:focus-visible:not(.ProseMirror) { outline:2px s
 #preferences input::before { content:''; display:block; width:14px; height:14px; margin:3px; border-radius:50%; background:white; box-shadow:0 1px 3px #0002; }
 #preferences input:checked::before { transform:translateX(14px); }
 #preferences main button { margin:10px 8px 0 0; color:var(--accent); border:1px solid var(--overlay-border); }
+#preferences .update-version {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; padding:15px 2px;
+  border-bottom:1px solid var(--titlebar-border);
+}
+#preferences #pref-check-updates { margin:0; flex:none; }
 @media(max-width:830px) {
   .titlebar { gap:4px; padding:0 8px; }
   .title-left { gap:6px; }

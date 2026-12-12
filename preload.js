@@ -49,6 +49,8 @@ contextBridge.exposeInMainWorld('api', {
   stopWatchingDocument: () => ipcRenderer.send('document:stopWatching'),
   getSystemTheme: () => ipcRenderer.invoke('theme:getSystem'),
   getPreferences: () => ipcRenderer.invoke('prefs:getAll'),
+  onUpdateState: (cb) => on('updates:state', cb),
+  checkForUpdates: () => ipcRenderer.invoke('updates:check'),
   getHelpState: () => ipcRenderer.invoke('help:getState'),
   setPreference: (patch) => ipcRenderer.send('prefs:set', patch),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),

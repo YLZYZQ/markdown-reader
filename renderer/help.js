@@ -30,7 +30,7 @@
         ['打开与多窗口', [
           ['打开文档', '双击 .md 文件、拖入窗口，或按 <kbd>Ctrl</kbd>+<kbd>O</kbd>。'],
           ['标签页', '<kbd>Ctrl</kbd>+<kbd>N</kbd> 新建，<kbd>Ctrl</kbd>+<kbd>Tab</kbd> 切换，<kbd>Ctrl</kbd>+<kbd>W</kbd> 关闭。拖动可排序，按中键可关闭。'],
-          ['设置', '点右上角“…”或按 <kbd>Ctrl</kbd>+<kbd>,</kbd> 打开设置。按 <kbd>Alt</kbd> 显示完整菜单。'],
+          ['设置', '点右上角“…”或按 <kbd>Ctrl</kbd>+<kbd>,</kbd> 打开设置。窗口顶部的菜单栏默认显示。'],
           ['阅读和编辑', '双击文件默认先阅读，按 <kbd>F6</kbd> 切换编辑。直接启动应用会尝试恢复主窗口的文档标签。'],
           ['并行阅读', '从资源管理器打开不同文件会创建新窗口；同一文档重复打开会聚焦既有窗口。'],
           ['新建空白窗口', '<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>。']
@@ -73,7 +73,7 @@
           ['外部修改', '文件变化时自动保存暂停。比较后确认覆盖、重新加载，或另存副本。恢复提示选“稍后处理”会保留备份。'],
           ['编码', '保留原有 UTF-8 或带 BOM 的 UTF-16 编码。混合行尾按第一个换行符统一。'],
           ['便携版', '数据随程序目录保存，适合放入 U 盘或同步盘。'],
-          ['版本更新', '自动检查每天最多一次；也可在“帮助 → 检查更新…”手动检查。应用只提示，不自动下载安装。']
+          ['版本更新', '点右上角“更多 → 检查更新”可立即检查。“设置 → 更新”显示上次成功检查时间，可开关自动检查。发现新版时只提醒，不自动下载安装。']
         ]]
       ],
       aboutEyebrow: 'Markdown阅读器',
@@ -117,7 +117,7 @@
         ['Open & Windows', [
           ['Open a document', 'Double-click a .md file, drag it into the window, or press <kbd>Ctrl</kbd>+<kbd>O</kbd>.'],
           ['Tabs', 'Use Ctrl+N to create, Ctrl+Tab to switch and Ctrl+W to close a tab. Drag tabs to reorder or middle-click to close.'],
-          ['Settings', 'Use the … menu or Ctrl+, for settings. Press Alt for the full menu.'],
+          ['Settings', 'Use the … menu or Ctrl+, for settings. The menu bar is visible by default.'],
           ['Reading and editing', 'Files opened from Explorer start in reading mode by default. Press F6 to edit. Launching without a file restores the main window’s file tabs.'],
           ['Parallel reading', 'Opening another file from Explorer creates a new window; opening the same file focuses its existing window.'],
           ['New blank window', '<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>.']
@@ -160,7 +160,7 @@
           ['External changes', 'Auto-save pauses on disk changes. Compare before overwriting, reload or save a copy. Deferring recovery keeps the backup.'],
           ['Encoding', 'Keeps UTF-8 or BOM-marked UTF-16. Mixed line endings follow the first line break.'],
           ['Portable edition', 'Data stays beside the program directory, suitable for USB drives or synced folders.'],
-          ['Version updates', 'Automatic checks run at most once per day; manual checks are available in Help → Check for Updates…. The app only notifies and never downloads or installs updates.']
+          ['Version updates', 'Choose More options → Check for updates to check now. Settings → Updates shows the last successful check and lets you turn automatic checks on or off. The app never downloads or installs updates automatically.']
         ]]
       ],
       aboutEyebrow: 'Markdown阅读器',
