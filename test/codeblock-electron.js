@@ -91,6 +91,20 @@ app.whenReady().then(async () => {
   assert.ok(multi.includes('alpha') && multi.includes('beta') && !multi.includes('```'),
     `multi-line unwrap keeps lines: ${JSON.stringify(multi)}`);
 
+  await run(() => {
+    window.editor.setMarkdown('```\nalpha\n\n  beta\n```', false);
+    window.editor.setSelection(2, 2);
+    window.editor.focus();
+  });
+  await clickCodeBlockButton();
+  const paragraphs = await run(() => {
+    const result = [];
+    window.editor.getCurrentModeEditor().view.state.doc.forEach(node => result.push(node.textContent));
+    return result;
+  });
+  assert.deepEqual(paragraphs, ['alpha', '', '  beta'], 'Unwrap must keep blank paragraphs and indentation');
+  assert.match(await md(), /alpha\n\n +beta/);
+
   // —— Esc：跳出代码块（文末自动补空段） ——
   await run(() => { window.editor.setMarkdown('前文\n\n```\ncode\n```', false); window.editor.focus(); });
   await wait(250);
@@ -127,6 +141,34 @@ app.whenReady().then(async () => {
   // 行未粘连、未吞行
   const lineCount = mdAfter.split('\n').filter((line) => line.trim() !== '').length;
   assert.ok(lineCount >= 3, `source-mode lines preserved: ${JSON.stringify(mdAfter)}`);
+
+  // 不论光标位于前一段代码之后、两块之间或跨出围栏，都不能拆除前一块。
+  await run(() => {
+    window.editor.setMarkdown('```js\nlet x = 1;\n```\n\n外部正文', false);
+    window.editor.setSelection([5, 2], [5, 2]);
+    window.editor.focus();
+  });
+  await clickCodeBlockButton();
+  assert.ok((await md()).startsWith('```js\nlet x = 1;\n```\n'), 'Outside caret must leave the previous block intact');
+  const outside = await run(() => {
+    window.editor.setMarkdown('~~~\nA\n~~~\n正文\n```\nB\n```', false);
+    const results = [];
+    for (const [from, to] of [[4, 4], [2, 4], [1, 7]]) {
+      window.editor.setSelection([from, 1], [to, 1]);
+      results.push(window.mdFindCodeBlockRange() === null);
+    }
+    return results;
+  });
+  assert.deepEqual(outside, [true, true, true]);
+
+  // 内嵌短围栏、不同字符、含正文的围栏都不能作为闭栏。
+  await run(() => {
+    window.editor.setMarkdown('````md\n```\n~~~\n````more\n\n正文\n`````\n尾行', false);
+    window.editor.setSelection([6, 2], [6, 2]);
+    window.editor.focus();
+  });
+  await clickCodeBlockButton();
+  assert.equal(await md(), '```\n~~~\n````more\n\n正文\n尾行');
 
   await win.destroy();
   if (errors.length) { console.error('console errors:', errors); app.exit(1); return; }

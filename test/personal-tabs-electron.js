@@ -1,0 +1,124 @@
+'use strict';
+
+// Exercise the actual preload bridge, file watcher and recovery directory.
+const { app, BrowserWindow, dialog } = require('electron');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { readSessionBackups } = require('../lib/session-backup');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-tabs-'));
+app.setPath('userData', dir);
+app.commandLine.appendSwitch('disable-gpu');
+fs.writeFileSync(path.join(dir, 'preferences.json'), JSON.stringify({ updateCheckEnabled: false, theme: 'light' }));
+const folder = path.join(dir, '项目笔记');
+fs.mkdirSync(folder);
+const a = path.join(folder, '设计记录.md');
+const b = path.join(folder, '本周计划.md');
+const c = path.join(folder, '资料索引.md');
+const original = '# 设计记录\n\n## 阅读与编辑\n\n在同一个窗口中查阅资料、整理记录。\n\n## 待办事项\n\n- [x] 核对接口定义\n- [ ] 更新测试记录\n';
+fs.writeFileSync(a, Buffer.from('\ufeff' + original.replace(/\n/g, '\r\n'), 'utf16le'));
+fs.writeFileSync(b, '# 本周计划\n\n准备好下一次测试。');
+fs.writeFileSync(c, '# 资料索引\n\n[设计记录](设计记录.md)');
+const answers = [];
+const prompts = [];
+dialog.showMessageBox = async (_owner, options) => {
+  prompts.push(options.title);
+  return { response: answers.shift() ?? 2 };
+};
+process.argv = [process.execPath, a];
+require('../main');
+// Keep the test process alive through the last post-close assertions.
+app.on('before-quit', event => event.preventDefault());
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function until(fn, msg) {
+  for (let i = 0; i < 150; i++) {
+    if (await fn()) return;
+    await wait(45);
+  }
+  throw new Error('Timed out waiting for ' + msg);
+}
+setTimeout(() => { console.error('Tabs timed out'); app.exit(1); }, 56000);
+app.whenReady().then(async () => {
+  const w = BrowserWindow.getAllWindows()[0];
+  w.webContents.setBackgroundThrottling(false);
+  const errors = [];
+  w.webContents.on('console-message', (_e, level, message) => { if (level > 2) errors.push(message); });
+  const run = code => w.webContents.executeJavaScript(code);
+  const open = file => run('PersonalTabs.open(' + JSON.stringify(file) + ')');
+  const source = () => run('editor.sourceState.snapshot().text');
+  const capture = async name => {
+    if (!process.env.MD_READER_QA_SHOTS) return;
+    await wait(340);
+    fs.writeFileSync(path.join(process.env.MD_READER_QA_SHOTS, name + '.png'), (await w.webContents.capturePage()).toPNG());
+  };
+  await until(async () => !w.webContents.isLoading() && await run('Boolean(window.editor && currentFilePath)'), 'initial file');
+  assert.equal(await run('documentTools.readOnly'), true, 'external association defaults to reading');
+  assert.equal(await source(), original);
+  await capture('reading');
+  await run('document.getElementById("exit-read-only").click()');
+  assert.equal(await run('documentTools.readOnly'), false);
+  await run('window.first = editor; editor.changeMode("markdown"); editor.moveCursorToEnd(); editor.insertText("附注"); void 0');
+  const edited = await source();
+  assert.equal(edited, original + '附注');
+  await open(b);
+  assert.equal(await run('documentTools.readOnly'), false);
+  await run('editor.moveCursorToEnd(); editor.insertText("第二份草稿");void 0');
+  const other = await source();
+  await open(a);
+  assert.equal(await run('window.first === editor && isDirty && editor.isMarkdownMode()'), true);
+  assert.equal(await source(), edited);
+  await run('editor.exec("undo")');
+  assert.equal(await source(), original);
+  await run('editor.exec("redo")');
+  assert.equal(await source(), edited);
+  await until(() => readSessionBackups(dir).length === 2, 'both independent recovery records');
+  assert.deepEqual(readSessionBackups(dir).map(x => x.session.content).sort(), [edited, other].sort());
+  assert.equal(await run('saveFile()'), true);
+  assert.equal(fs.readFileSync(a, 'utf16le'), '\ufeff' + edited.replace(/\n/g, '\r\n'));
+  await open(b);
+  assert.equal(await source(), other);
+  assert.equal(await run('saveFile()'), true);
+  assert.equal(fs.readFileSync(b, 'utf8'), other);
+  await open(a);
+  await run('editor.changeMode("wysiwyg"); setSidebarTab("outline");');
+  assert.equal(await run('document.querySelectorAll(".paper-tab").length'), 2);
+  await capture('tabs');
+  await run('PersonalUI.settings()');
+  assert.ok(await run('document.getElementById("preferences").open'));
+  await capture('settings');
+  await run('document.getElementById("preferences").close()');
+  w.setContentSize(728, 505);
+  await wait(320);
+  assert.ok(await run('document.querySelector(".titlebar").scrollWidth <= innerWidth'));
+  await capture('compact');
+  await open(c);
+  await open(b);
+  await run('document.querySelectorAll(".tab-close")[2].click()');
+  await until(() => run('document.querySelectorAll(".paper-tab").length === 2'), 'close background tab');
+  fs.writeFileSync(a, 'external update');
+  await open(a);
+  await until(() => run('externalChange'), 'detect external edits while tab was parked');
+  await run('document.getElementById("reload-document").click()');
+  await until(async () => await source() === 'external update', 'reload');
+  await run('editor.insertText("A-"); void 0');
+  await open(b);
+  await run('editor.insertText("B-"); void 0');
+  answers.push(1, 2); // Discard B, then cancel on A. Neither buffer may be lost.
+  w.close();
+  await until(() => prompts.length === 2, 'two close confirmations');
+  await until(() => run('!documentTransitionInFlight'), 'cancel close');
+  assert.ok(!w.isDestroyed());
+  assert.ok((await source()).includes('A-'));
+  await open(b);
+  assert.ok((await source()).includes('B-'));
+  assert.equal(fs.readFileSync(a, 'utf8'), 'external update');
+  await wait(370);
+  assert.deepEqual(errors, []);
+  answers.push(1, 1);
+  w.close();
+  await until(() => w.isDestroyed(), 'close all');
+  assert.equal(readSessionBackups(dir).length, 0);
+  console.log('Tabs OK: smart open, layout, independent undo, backup, encodings, stale disk check and multiple close confirmations.');
+  app.exit(0);
+}).catch(error => { console.error(error); app.exit(1); });

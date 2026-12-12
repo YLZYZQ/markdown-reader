@@ -1,13 +1,13 @@
 {
   "name": "md-reader",
-  "version": "1.9.7",
+  "version": "1.11.0",
   "description": "Markdown阅读器",
   "main": "main.js",
   "author": "",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "build:renderer": "esbuild build-bundle.js --bundle --minify --platform=browser --outfile=renderer/tui-editor/editor-bundle.js",
+    "build:renderer": "node scripts/build-renderer.js",
     "test": "node scripts/check-open-source-notices.js && node --test test/*.test.js",
     "notices:check": "node scripts/check-open-source-notices.js",
     "notices:update": "node scripts/update-third-party-license-inventory.js",
@@ -20,6 +20,13 @@
     "test:reading": "electron test/reading-electron.js",
     "test:tasklist": "electron test/tasklist-electron.js",
     "test:codeblock": "electron test/codeblock-electron.js",
+    "test:lines": "electron test/line-editing-electron.js",
+    "test:source": "electron test/document-source-electron.js",
+    "test:tabs": "electron test/personal-tabs-electron.js",
+    "test:library": "electron test/library-electron.js",
+    "test:personal-files": "electron test/personal-files-electron.js",
+    "test:editing": "electron test/editing-comfort-electron.js",
+    "test:math": "electron test/paper-math-electron.js",
     "test:search": "electron test/search-electron.js",
     "test:link": "electron test/link-electron.js",
     "test:close": "electron test/close-electron.js",
@@ -35,6 +42,7 @@
   "dependencies": {
     "@toast-ui/editor": "^3.2.2",
     "@toast-ui/editor-plugin-code-syntax-highlight": "^3.1.0",
+    "katex": "0.16.47",
     "mermaid": "^11.16.1",
     "prismjs": "^1.30.0"
   },

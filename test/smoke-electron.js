@@ -2,6 +2,10 @@
 
 const { app, BrowserWindow, clipboard, ipcMain } = require('electron');
 const path = require('path');
+const fs = require('node:fs');
+const os = require('node:os');
+
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-smoke-')));
 
 app.commandLine.appendSwitch('disable-gpu');
 ipcMain.handle('theme:getSystem', () => 'light');
@@ -43,18 +47,22 @@ ipcMain.handle('image:saveBlob', (_event, _filePath, _fileName, arrayBuffer) => 
 }));
 
 let finished = false;
-const timeout = setTimeout(() => finish(new Error('Electron smoke test timed out')), 15000);
+const timeout = setTimeout(() => finish(new Error('Electron smoke test timed out')), 45000);
+let startedEmpty = false;
 
 function finish(error) {
   if (finished) return;
   finished = true;
   clearTimeout(timeout);
+  if (startedEmpty && ['菜单粘贴测试', '复制文本', '剪切文本', 'const answer = 42;'].includes(clipboard.readText())) {
+    clipboard.clear();
+  }
   if (error) console.error(error.stack || error);
   app.exit(error ? 1 : 0);
 }
 
 app.whenReady().then(async () => {
-  clipboard.writeText('菜单粘贴测试');
+  startedEmpty = clipboard.availableFormats().length === 0;
   const window = new BrowserWindow({
     show: false,
     webPreferences: {

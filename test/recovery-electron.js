@@ -2,7 +2,7 @@
 
 // Actual-main recovery regression. Native prompts are controlled; disk I/O, renderer,
 // window ownership and file watching use production code and isolated temporary data.
-const { app, BrowserWindow, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -25,22 +25,36 @@ fs.writeFileSync(uncommittedDocument, '# Read only candidate');
 const baseUrl = pathToFileURL(`${docs}${path.sep}`).href;
 writeSessionBackup(userData, { filePath: emptyDocument, content: '', baseUrl, savedAt: 2 });
 writeSessionBackup(userData, { filePath: otherDocument, content: '# Unsaved second document', baseUrl, savedAt: 1 }, 'second-window');
+writeSessionBackup(userData, { content: 'Keep this draft', savedAt: 0 }, 'deferred');
 
 const recoveryPrompts = [];
 let closePromptCount = 0;
 let closeResponse = 1;
 let saveDialogCount = 0;
+let exportPath;
+let deferredPrompt;
+let missingImages;
 dialog.showMessageBox = (window, options) => {
-  if (options.buttons.length === 2) {
+  if (options.buttons[0] === '恢复') {
+    if (!options.detail.includes('.md')) {
+      deferredPrompt = { window, options };
+      return Promise.resolve({ response: options.cancelId });
+    }
     return new Promise((resolve) => recoveryPrompts.push({ window, resolve }));
+  }
+  if (options.buttons[0] === '继续') {
+    missingImages = options.detail;
+    return Promise.resolve({ response: options.cancelId });
   }
   closePromptCount += 1;
   return Promise.resolve({ response: closeResponse });
 };
 dialog.showSaveDialog = async () => {
+  if (exportPath) return { canceled: false, filePath: exportPath };
   saveDialogCount += 1;
   return { canceled: true };
 };
+shell.showItemInFolder = () => {};
 
 const originalArgv = process.argv;
 process.argv = [process.execPath];
@@ -71,8 +85,16 @@ function finish(error) {
 app.whenReady().then(async () => {
   try {
     await waitFor(() => recoveryPrompts.length === 2, 'Each backup must receive its own restore prompt');
+    await waitFor(() => deferredPrompt, 'An untitled backup should also receive a restore prompt');
+    assert.equal(deferredPrompt.options.buttons[deferredPrompt.options.cancelId], '稍后处理');
+    await waitFor(() => evaluate(deferredPrompt.window, 'window.api.takeBackup()').then((backup) => !backup),
+      'Cancel must detach the old backup from this window');
+    await evaluate(deferredPrompt.window, 'window.api.clearBackup()');
+    deferredPrompt.window.close();
+    await waitFor(() => deferredPrompt.window.isDestroyed(), 'Closing a deferred recovery must not discard it');
+    assert.equal(readSessionBackup(userData, 'deferred').content, 'Keep this draft');
     assert.equal(BrowserWindow.getAllWindows().length, 2);
-    assert.equal(readSessionBackups(userData).length, 2, 'Asking to restore must not consume either backup');
+    assert.equal(readSessionBackups(userData).length, 3, 'Asking to restore must not consume a backup');
     for (const { window } of recoveryPrompts) {
       window.webContents.setBackgroundThrottling(false);
       const firstRead = await evaluate(window, 'window.api.takeBackup()');
@@ -95,7 +117,7 @@ app.whenReady().then(async () => {
           handoffWindow.close();
           assert.equal(closePromptCount, 1, 'Main must already protect the accepted recovery as dirty');
           assert.equal(handoffWindow.isDestroyed(), false, 'Close during handoff must remain cancellable');
-          assert.equal(readSessionBackups(userData).length, 2, 'Handoff close must not erase either recovery');
+          assert.equal(readSessionBackups(userData).length, 3, 'Handoff close must not erase any recovery');
           resolve();
         } catch (error) { reject(error); }
       });
@@ -109,13 +131,19 @@ app.whenReady().then(async () => {
     assert.ok(emptyWindow && otherWindow, 'Each document must restore in its own window');
     assert.equal(await evaluate(emptyWindow, 'window.editor.getMarkdown()'), '');
     assert.equal(await evaluate(otherWindow, 'window.editor.getMarkdown()'), '# Unsaved second document');
-    assert.equal(readSessionBackups(userData).length, 2, 'Restoration alone must retain both records');
+    assert.equal(readSessionBackups(userData).length, 3, 'Restoration alone must retain all records');
     await waitFor(() => states.every(({ window }) => restoreDirtyNotifications.some((entry) => entry.id === window.webContents.id && entry.dirty)),
       'Each renderer must report its restored content as dirty');
     assert.equal(restoreDirtyNotifications.every((entry) => entry.dirty === true), true,
       'Restoration must never transiently report a clean document after main has protected it');
     ipcMain.removeListener('document:setDirty', recordDirty);
     closeResponse = 1; // Subsequent explicit close discards only this window.
+
+    for (const enabled of [true, false]) {
+      ipcMain.emit('prefs:set', { sender: otherWindow.webContents }, { autoSave: enabled });
+      await waitFor(async () => (await Promise.all(states.map(({ window }) => evaluate(window, 'autoSaveEnabled'))))
+        .every((value) => value === enabled), 'Auto-save changes must reach both existing windows');
+    }
 
     assert.equal(await evaluate(emptyWindow, 'window.saveFile(false)'), true, 'Restored file must save directly to its authorized original path');
     assert.equal(saveDialogCount, 0, 'Recovery must not force Save As');
@@ -138,6 +166,37 @@ app.whenReady().then(async () => {
     fs.writeFileSync(otherDocument, '# Externally changed second document with a different length');
     await waitFor(() => evaluate(otherWindow, 'document.getElementById("status-info").textContent').then((text) => text.includes('外部程序修改')),
       'Reading a candidate without activation must preserve the original watcher');
+
+    const compare = await evaluate(otherWindow, 'window.api.openPath(currentFilePath)');
+    const blocked = await evaluate(otherWindow, 'window.api.saveFile(currentFilePath, "outdated")');
+    assert.equal(blocked.conflict, true, 'Comparing an external edit must not replace the active baseline');
+    assert.equal(fs.readFileSync(otherDocument, 'utf8'), compare.content);
+    fs.writeFileSync(otherDocument, 'newer');
+    const changedAgain = await evaluate(otherWindow,
+      `window.api.saveFile(currentFilePath, "outdated", { overwrite: true, expectedVersion: ${JSON.stringify(compare.version)} })`);
+    assert.equal(changedAgain.conflict, true, 'A second disk change must invalidate overwrite confirmation');
+    assert.equal(fs.readFileSync(otherDocument, 'utf8'), 'newer');
+    const confirmed = await evaluate(otherWindow,
+      '(async () => window.api.saveFile(currentFilePath, "confirmed", { overwrite: true, expectedVersion: (await window.api.openPath(currentFilePath)).version }))()');
+    assert.equal(confirmed.conflict, undefined, JSON.stringify(confirmed));
+    assert.equal(fs.readFileSync(otherDocument, 'utf8'), 'confirmed');
+
+    // Exercise the real document-relative resolver and HTML exporter, with a different output directory.
+    const icon = fs.readFileSync(path.join(__dirname, '../build/icon.png'));
+    fs.writeFileSync(path.join(docs, 'test image.png'), icon);
+    fs.writeFileSync(path.join(userData, 'outside.png'), icon);
+    exportPath = path.join(userData, 'export.html');
+    const exported = await evaluate(otherWindow,
+      'window.api.exportDocument("html", "![local](test%20image.png)", "sample.html")');
+    assert.equal(exported.canceled, false, JSON.stringify(exported));
+    const html = fs.readFileSync(exportPath, 'utf8');
+    assert.ok(html.includes('src="data:image/png;base64,' + icon.toString('base64') + '"'));
+    const denied = await evaluate(otherWindow,
+      'window.api.exportDocument("html", "![outside](../outside.png)", "sample.html")');
+    assert.equal(denied.canceled, true);
+    assert.match(missingImages, /outside\.png/);
+    assert.ok(fs.readFileSync(exportPath, 'utf8') === html, 'Canceling an incomplete export must leave prior output intact');
+    exportPath = null;
 
     // Event-level quit regression: bypass the 300 ms debounce, invoking the actual
     // will-quit listener synchronously. This does not simulate OS process shutdown.

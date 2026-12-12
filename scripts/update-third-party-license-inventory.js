@@ -129,7 +129,7 @@ function main() {
   const rendered = renderInventory(dependencies);
   if (check) {
     const current = fs.readFileSync(outputPath, 'utf8');
-    if (current !== rendered) {
+    if (current.replace(/\r\n/g, '\n') !== rendered) {
       console.error(`Runtime dependency license inventory is stale (${dependencies.length} dependencies).`);
       console.error('Run: npm run notices:update');
       process.exitCode = 1;

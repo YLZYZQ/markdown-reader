@@ -25,6 +25,13 @@
   <script src="../lib/outline.js"></script>
   <script src="../lib/mermaid-html-renderer.js"></script>
   <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="reading-extras.css" />
+  <link rel="stylesheet" href="navigation.css" />
+  <link rel="stylesheet" href="personal-ui.css" />
+  <link rel="stylesheet" href="library.css" />
+  <link rel="stylesheet" href="personal-files.css" />
+  <link rel="stylesheet" href="editing-comfort.css" />
+  <link rel="stylesheet" href="paper-math.css" />
 </head>
 <body class="theme-light">
   <!-- 顶部工具条 -->
@@ -33,11 +40,14 @@
       <button id="btn-sidebar" class="tb-btn icon-btn sidebar-toggle" title="显示/隐藏文件侧边栏 (Ctrl+Shift+E)" aria-label="显示或隐藏文件侧边栏" aria-expanded="true">☰</button>
       <img class="file-icon" src="../build/icon.png" alt="" aria-hidden="true" />
       <span id="filename" class="filename">未命名.md</span>
+      <nav id="tab-strip" role="tablist" hidden></nav>
+      <button type="button" id="btn-favorite" class="tb-btn"></button>
     </div>
     <div class="title-right">
       <button id="btn-new" class="tb-btn" title="新建 (Ctrl+N)">新建</button>
       <button id="btn-open" class="tb-btn" title="打开 (Ctrl+O)">打开</button>
       <button id="btn-save" class="tb-btn" title="保存 (Ctrl+S)">保存</button>
+      <button id="btn-quick" class="tb-btn"></button>
       <span class="tb-separator" aria-hidden="true"></span>
       <button id="btn-find" class="tb-btn icon-btn" title="查找 (Ctrl+F)" aria-label="查找">⌕</button>
       <button id="btn-mode" class="tb-btn icon-btn" title="切换源码模式 (Ctrl+/)" aria-label="切换源码/所见即所得模式">&lt;/&gt;</button>
@@ -46,10 +56,43 @@
       <button id="btn-theme" class="tb-btn icon-btn" title="切换主题 (Ctrl+Shift+T)" aria-label="切换主题">
         <span id="theme-icon" aria-hidden="true">◐</span>
       </button>
+      <button id="enter-reading" class="tb-btn"></button>
+      <button id="exit-read-only" class="tb-btn" hidden>编辑</button>
+      <button id="btn-more" class="tb-btn" aria-haspopup="true" aria-expanded="false"></button>
     </div>
   </header>
+  <section id="more-panel" hidden></section>
+  <dialog id="preferences" aria-labelledby="preferences-title"></dialog>
+
+  <div id="document-warning" role="alert" hidden>
+    <span id="warning-text"></span>
+    <button id="review-changes" type="button">比较</button>
+    <button id="reload-document" type="button">重新加载</button>
+    <button id="save-copy" type="button">另存为</button>
+  </div>
+  <dialog id="comparison" aria-labelledby="comparison-title">
+    <h2 id="comparison-title"></h2>
+    <p id="comparison-hint"></p>
+    <div class="diff-grid">
+      <section><h3 id="compare-left"></h3><pre id="prior-text" tabindex="0"></pre></section>
+      <section><h3 id="compare-right"></h3><pre id="working-text" tabindex="0"></pre></section>
+    </div>
+    <form method="dialog">
+      <button value="cancel" autofocus id="compare-cancel">取消</button>
+      <button value="save" id="compare-save">确认覆盖</button>
+    </form>
+  </dialog>
 
   <!-- 文件侧边栏与编辑器 -->
+  <dialog id="folder-search" aria-labelledby="folder-title">
+    <header>
+      <h2 id="folder-title">在文件夹中查找</h2>
+      <form method="dialog"><button id="folder-close" type="submit">×</button></form>
+    </header>
+    <input maxlength="256" id="folder-query" type="search" autocomplete="off" autofocus />
+    <p id="folder-info" role="status"></p>
+    <div id="folder-results"></div>
+  </dialog>
   <main id="workspace" class="workspace">
     <aside id="file-sidebar" class="file-sidebar" aria-label="当前文档目录">
       <div class="sidebar-header">
@@ -57,6 +100,7 @@
           <span class="sidebar-title">文件</span>
           <span id="sidebar-root" class="sidebar-root" title="尚未打开文档">尚未打开文档</span>
         </div>
+        <button id="btn-search-folder" class="sidebar-action" title="在文件夹中查找 (Ctrl+Shift+F)" aria-label="在文件夹中查找"><svg width="15" height="15" viewBox="0 0 20 20" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M12.5 12.5l5 5"/></svg></button>
         <button id="btn-tree-up" class="sidebar-action" title="返回上一级目录" aria-label="返回上一级目录" hidden>↩</button>
         <button id="btn-sidebar-refresh" class="sidebar-action" title="刷新目录" aria-label="刷新目录">↻</button>
         <button id="btn-sidebar-collapse" class="sidebar-action" title="折叠侧栏 (Ctrl+Shift+E)" aria-label="折叠侧栏">«</button>
@@ -65,6 +109,7 @@
         <button id="tab-files" class="sidebar-tab active" type="button" role="tab" aria-selected="true">文件</button>
         <button id="tab-outline" class="sidebar-tab" type="button" role="tab" aria-selected="false">大纲</button>
       </nav>
+      <div id="library-pins"></div>
       <div id="file-tree" class="file-tree" role="tabpanel" aria-label="文件列表">
         <div class="sidebar-empty" data-i18n="sidebar.emptyTree">打开或保存文档后，将显示同目录下的文件。</div>
       </div>
@@ -73,7 +118,9 @@
           <div class="sidebar-empty">当前文档没有标题。</div>
         </div>
       </div>
+      <button id="btn-library" type="button"></button>
     </aside>
+    <div id="splitter" tabindex="0" role="separator" aria-orientation="vertical"></div>
     <div id="editor"></div>
   </main>
 
@@ -82,6 +129,10 @@
     <h2>阅读与排版</h2>
     <div class="settings-row"><label for="font-size">正文字号</label><select id="font-size"><option value="14">14 px</option><option value="16">16 px · 舒适</option><option value="18">18 px</option><option value="20">20 px · 大字</option><option value="22">22 px</option></select></div>
     <div class="settings-row"><label for="line-width">正文宽度</label><select id="line-width"><option value="640">窄 · 640 px</option><option value="780">标准 · 780 px</option><option value="960">宽 · 960 px</option></select></div>
+    <div class="settings-row"><label for="line-spacing">正文行距</label><select id="line-spacing"><option>1.5</option><option selected>1.75</option><option>2</option></select></div>
+    <div class="settings-row"><label for="paragraph-spacing">段后间距</label><select id="paragraph-spacing"><option value="0">0</option><option value="0.25">0.25 em</option><option value="0.5">0.5 em</option><option value="1.2">1.2 em</option></select></div>
+    <div class="settings-row"><label for="read-only">只读模式</label><input id="read-only" type="checkbox" /></div>
+    <div class="settings-row"><label for="show-spaces">显示空行标记</label><input id="show-spaces" type="checkbox" /></div>
     <div class="settings-row"><label for="theme-select">外观</label><select id="theme-select"><option value="system">跟随系统</option><option value="light">浅色</option><option value="cream">奶油白</option><option value="dark">深色</option></select></div>
     <div class="settings-row"><label for="typewriter-toggle">打字机模式 <small>光标保持居中</small></label><input id="typewriter-toggle" type="checkbox" /></div>
     <p>专注模式 F8 · 退出专注 Esc<br />显示偏好会自动记住。</p>
@@ -114,6 +165,7 @@
     </div>
     <div class="status-right">
       <span id="cursor-pos" title="光标位置"></span>
+      <span id="document-format"></span>
       <span id="reading-time" title="预计阅读时间"></span>
       <span id="word-count" class="word-count">0 字</span>
       <span id="zoom-level" title="缩放级别"></span>
@@ -129,6 +181,17 @@
   </div>
 
   <script src="reading-experience.js"></script>
+  <script src="line-editing.js"></script>
+  <script src="document-source.js"></script>
+  <script src="document-tools.js"></script>
+  <script src="navigation.js"></script>
+  <script src="personal-tabs.js"></script>
+  <script src="personal-ui.js"></script>
+  <script src="library.js"></script>
+  <script src="personal-files.js"></script>
+  <script src="editing-comfort.js"></script>
+  <script src="vendor/katex.min.js"></script>
+  <script src="paper-math.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

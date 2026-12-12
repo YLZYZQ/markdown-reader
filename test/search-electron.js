@@ -155,6 +155,43 @@ app.whenReady().then(async () => {
   const screenshotDir = path.join(__dirname, '..', 'release', 'reading-preview');
   fs.mkdirSync(screenshotDir, { recursive: true });
   fs.writeFileSync(path.join(screenshotDir, 'search.png'), (await win.webContents.capturePage()).toPNG());
+  const singleSteps = await win.webContents.executeJavaScript(`(${(() => {
+    const steps = [];
+    const input = document.getElementById('find-input');
+    const replacement = document.getElementById('replace-input');
+    const count = document.getElementById('find-count');
+    const button = document.getElementById('btn-replace');
+    for (const mode of ['wysiwyg', 'markdown']) {
+      window.editor.changeMode(mode);
+      window.editor.setMarkdown('AB AB', false);
+      input.value = 'AB';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      replacement.value = 'ABC';
+      for (const field of [input, replacement]) {
+        field.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Enter', isComposing: true, bubbles: true, cancelable: true
+        }));
+      }
+      const composed = [window.editor.getMarkdown(), count.textContent];
+      button.click();
+      const first = [window.editor.getMarkdown(), count.textContent];
+      button.click();
+      const second = window.editor.getMarkdown();
+      window.editor.setMarkdown('ABABAB', false);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      replacement.value = '';
+      button.click();
+      steps.push({ composed, first, second, deleted: [window.editor.getMarkdown(), count.textContent] });
+    }
+    return steps;
+  }).toString()})()`);
+  for (const step of singleSteps) {
+    assert.deepEqual(step.composed, ['AB AB', '1/2'], 'IME confirmation must not find or replace');
+    assert.deepEqual(step.first, ['ABC AB', '2/2']);
+    assert.equal(step.second, 'ABC ABC');
+    assert.deepEqual(step.deleted, ['ABAB', '1/2']);
+  }
+  assert.deepEqual(errors, []);
   clearTimeout(timeout);
   console.log('Search regression OK: long-document scrolling in both modes, wrapping, live jump, highlights, inline formatting, case and transactional replacement.');
   app.exit(0);

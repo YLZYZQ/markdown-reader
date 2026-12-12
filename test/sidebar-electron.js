@@ -74,6 +74,23 @@ app.whenReady().then(async () => {
   await wait(400);
   const run = (fn) => win.webContents.executeJavaScript(`(${fn.toString()})()`);
 
+  const roots = await run(() => {
+    const drive = window.treeParentPath('C:\\notes');
+    const share = window.treeParentPath('\\\\host\\share\\notes');
+    return {
+      drive,
+      driveParent: window.treeParentPath(drive),
+      driveIsRoot: window.atTreeRoot('C:\\'),
+      share,
+      shareParent: window.treeParentPath(share),
+      shareIsRoot: window.atTreeRoot('\\\\host\\share')
+    };
+  });
+  assert.deepEqual(roots, {
+    drive: 'C:/', driveParent: 'C:/', driveIsRoot: true,
+    share: '//host/share/', shareParent: '//host/share/', shareIsRoot: true
+  });
+
   const openDoc = async (filePath) => {
     await win.webContents.executeJavaScript(`(async () => {
       const result = await window.api.openPath(${JSON.stringify(filePath)});
@@ -219,7 +236,11 @@ app.whenReady().then(async () => {
     document.getElementById('tab-outline').click();
     await new Promise((resolve) => setTimeout(resolve, 200));
     const texts = () => [...document.querySelectorAll('#outline-list .outline-item')]
-      .map((el) => ({ text: el.querySelector('.outline-text').textContent, hidden: el.hidden }));
+      .map((el) => ({
+        text: el.querySelector('.outline-text').textContent,
+        hidden: el.hidden,
+        visible: el.offsetHeight > 0 && getComputedStyle(el).display !== 'none'
+      }));
     const before = texts();
     // 收起「总览」(H1)：甲、甲一、乙 应隐藏
     const h1Fold = document.querySelector('#outline-list .outline-item .outline-fold');
@@ -253,6 +274,32 @@ app.whenReady().then(async () => {
     JSON.stringify(outlineFold.afterUnfold));
   assert.deepEqual(outlineFold.afterFoldNested.map((row) => row.hidden), [false, false, true, false],
     JSON.stringify(outlineFold.afterFoldNested));
+  for (const rows of Object.values(outlineFold)) {
+    assert(rows.every((row) => row.visible !== row.hidden), JSON.stringify(rows));
+  }
+
+  const duplicate = await run(() => {
+    window.editor.setMarkdown('# 同名\n\n## 一\n\n# 同名\n\n## 二', false);
+    document.getElementById('btn-sidebar-collapse').click();
+    window.handleEditorCommand('showOutline');
+    const rows = () => [...document.querySelectorAll('#outline-list .outline-item')];
+    const key = (value) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+      key: value, bubbles: true, cancelable: true
+    }));
+    rows()[0].focus();
+    key('ArrowLeft');
+    const hidden = rows().map((el) => el.offsetHeight === 0);
+    const aria = rows().map((el) => el.getAttribute('aria-expanded'));
+    key('ArrowRight');
+    return {
+      interactive: !document.getElementById('file-sidebar').inert,
+      hidden, aria, restored: rows().every((el) => el.offsetHeight > 0)
+    };
+  });
+  assert.deepEqual(duplicate, {
+    interactive: true, hidden: [false, true, false, false],
+    aria: ['false', null, 'true', null], restored: true
+  });
 
   assert.deepEqual(errors, []);
   clearTimeout(timeout);

@@ -142,6 +142,29 @@ app.whenReady().then(async () => {
   await run(() => document.getElementById('btn-focus').click());
   await capture('focus');
 
+  const escapeLayers = await run(() => {
+    const state = () => [
+      document.body.classList.contains('focus-mode'),
+      !document.getElementById('find-panel').hidden
+    ];
+    const escape = (composing = false) => document.getElementById('find-input')
+      .dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Escape', bubbles: true, cancelable: true, isComposing: composing
+      }));
+    document.getElementById('btn-find').click();
+    escape(true);
+    const composing = state();
+    escape();
+    const afterFind = state();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const afterFocus = state();
+    document.getElementById('btn-focus').click();
+    return { composing, afterFind, afterFocus };
+  });
+  assert.deepEqual(escapeLayers, {
+    composing: [true, true], afterFind: [true, false], afterFocus: [false, false]
+  });
+
   // —— 排版设置：栏宽、打字机、字号走偏好持久化 ——
   const settings = await run(async () => {
     const contents = document.querySelector('.toastui-editor-ww-container .toastui-editor-contents');
@@ -221,6 +244,106 @@ app.whenReady().then(async () => {
     };
   });
   assert.deepEqual(reloaded, { width: 640, typewriter: true, size: 18 }, JSON.stringify(reloaded));
+
+  // 跨文档恢复相对阅读进度。快速切换时即使防抖还未到时也不能丢失进度，
+  // 恢复帧尚未执行时的用户滚动优先。
+  const progress = await run(async () => {
+    const text = '# 阅读位置\n\n' + '长文测试。\n\n'.repeat(120);
+    const open = (name) => window.loadContent('C:/reading/' + name + '.md', text, null);
+    const root = () => window.editor.getCurrentModeEditor().view.dom;
+    const ratio = () => root().scrollTop / (root().scrollHeight - root().clientHeight);
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    document.getElementById('btn-focus').click();
+    const typewriter = document.getElementById('typewriter-toggle');
+    typewriter.checked = false;
+    typewriter.dispatchEvent(new Event('change'));
+    open('first');
+    await frame();
+    root().scrollTop = 0.6 * (root().scrollHeight - root().clientHeight);
+    await frame();
+    open('next');
+    await frame();
+    const next = ratio();
+    open('first');
+    await frame();
+    const restored = ratio();
+    open('first');
+    await new Promise(requestAnimationFrame);
+    root().dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 30 }));
+    root().scrollTop = 120;
+    await frame();
+    const manual = root().scrollTop;
+    const storage = 'md-reader.reading-positions.v1';
+    const hidden = !localStorage.getItem(storage).includes('first.md');
+    for (let n = 0; n < 35; n += 1) {
+      readingTools.rememberPath('C:/reading/sample-' + n + '.md');
+      root().dispatchEvent(new Event('scroll'));
+    }
+    readingTools.rememberPath('C:/reading/first.md');
+    const count = JSON.parse(localStorage.getItem(storage)).length;
+    return { next, restored, manual, hidden, count, unchanged: window.editor.sourceState.snapshot().text === text };
+  });
+  assert.equal(progress.next, 0);
+  assert(Math.abs(progress.restored - 0.6) < 0.01, JSON.stringify(progress));
+  assert.equal(progress.manual, 120);
+  assert.equal(progress.unchanged, true);
+  assert.equal(progress.hidden, true);
+  assert.equal(progress.count, 30);
+
+  // 另一个窗口清历史时，当前窗口有待写入的进度也不能在 250ms 后重新出现。
+  const second = new BrowserWindow({
+    show: false, webPreferences: { preload: path.join(__dirname, '..', 'preload.js'), backgroundThrottling: false }
+  });
+  await second.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  await second.webContents.executeJavaScript(`(async () => {
+    while (!window.editor) await new Promise(resolve => setTimeout(resolve, 20));
+  })()`);
+  await run(() => window.editor.getCurrentModeEditor().view.dom.dispatchEvent(new Event('scroll')));
+  await second.webContents.executeJavaScript('readingTools.clearPositions()');
+  await wait(350);
+  assert.equal(await run(() => localStorage.getItem('md-reader.reading-positions.v1')), null);
+  second.destroy();
+
+  // 图片与 Mermaid 都在独立 img 内展示。滚轮缩放和关闭不产生编辑事务。
+  const viewer = await run(async () => {
+    const source = '![示例](../build/icon.png)\n\n```mermaid\nflowchart LR\nA --> B\n```';
+    window.loadContent(null, source, null);
+    const waitFor = async (condition) => {
+      for (let i = 0; i < 100; i += 1) {
+        if (condition()) return;
+        await new Promise(resolve => setTimeout(resolve, 40));
+      }
+      throw new Error('Preview did not load: ' + condition.toString());
+    };
+    const dialog = document.getElementById('image-viewer');
+    const image = dialog.querySelector('img');
+    const display = (el) => el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    const escape = () => dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    const root = window.editor.getCurrentModeEditor().view.dom;
+    await waitFor(() => root.querySelector('img[src]')?.naturalWidth > 0 && root.querySelector('.mermaid-wysiwyg-preview svg'));
+    display(root.querySelector('img[src]'));
+    await waitFor(() => dialog.open && !image.hidden);
+    const width = image.offsetWidth;
+    image.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true }));
+    const enlarged = image.offsetWidth > width;
+    escape();
+    const closed = !dialog.open;
+    display(root.querySelector('.mermaid-wysiwyg-preview svg'));
+    await waitFor(() => dialog.open && !image.hidden);
+    const diagram = image.src.startsWith('blob:') && image.naturalWidth > 0 && !dialog.querySelector('svg');
+    escape();
+    const unchanged = window.editor.sourceState.snapshot().text === source && !document.getElementById('filename').classList.contains('dirty');
+    window.loadContent(null, '![断图](data:image/png;base64,AA==)', null);
+    const broken = window.editor.getCurrentModeEditor().view.dom.querySelector('img[src]');
+    await waitFor(() => broken?.complete);
+    display(broken);
+    await waitFor(() => !dialog.querySelector('[role="alert"]').hidden);
+    const error = dialog.querySelector('[role="alert"]').textContent;
+    escape();
+    return { enlarged, closed, diagram, unchanged, error };
+  });
+  assert(viewer.enlarged && viewer.closed && viewer.diagram && viewer.unchanged, JSON.stringify(viewer));
+  assert.match(viewer.error, /无法显示图片/);
 
   assert.deepEqual(errors, []);
   clearTimeout(timeout);

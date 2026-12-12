@@ -1,0 +1,61 @@
+/* 图片和 Mermaid 查看器在独立对话框中缩放，编辑区始终使用原始尺寸。 */
+#editor .toastui-editor-contents :is(img[src], .mermaid-diagram svg, .mermaid-wysiwyg-preview svg) {
+  cursor: zoom-in;
+}
+
+#image-viewer {
+  width: 94vw;
+  height: 92vh;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--overlay-border);
+  border-radius: 12px;
+  background: var(--reading-surface);
+  box-shadow: var(--overlay-shadow);
+  color: var(--fg);
+}
+#image-viewer[open] { display: flex; flex-direction: column; }
+#image-viewer::backdrop { background: rgb(12 14 18 / 67%); }
+#image-viewer > header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px 8px 18px;
+  background: var(--titlebar-bg);
+  border-bottom: 1px solid var(--titlebar-border);
+}
+#image-viewer strong {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 600;
+}
+#image-viewer button {
+  min-width: 32px;
+  height: 32px;
+  padding-inline: 6px;
+  border: none;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 21px;
+  cursor: pointer;
+}
+#image-viewer button:nth-of-type(2) { min-width: 58px; font-size: 14px; font-variant-numeric: tabular-nums; }
+#image-viewer button:last-child { margin-left: 12px; }
+#image-viewer button:hover { background: var(--btn-bg-hover); }
+#image-viewer button:disabled { opacity: 0.4; cursor: default; }
+#image-viewer .image-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#image-viewer .image-stage > * { margin: auto; flex: none; }
+#image-viewer img { height: auto; }
+#image-viewer p { color: var(--muted); }

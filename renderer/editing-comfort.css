@@ -1,0 +1,124 @@
+.ec-format, .ec-languages, .ec-image-menu {
+  position: fixed;
+  z-index: 8900;
+  margin: 0;
+  padding: 4px;
+  color: var(--fg);
+  background: var(--titlebar-bg);
+  border: 1px solid var(--overlay-border);
+  border-radius: 8px;
+  box-shadow: var(--overlay-shadow);
+  font-size: 13px;
+}
+.ec-format:not([hidden]), .ec-image-menu:not([hidden]) { display: flex; gap: 2px; }
+:is(.ec-format, .ec-languages, .ec-image-menu) button, .ec-language {
+  cursor: pointer;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.4;
+  padding: 5px 9px;
+}
+:is(.ec-format, .ec-languages, .ec-image-menu) button:is(:hover, .selected), .ec-language:enabled:hover {
+  background: var(--btn-bg-hover);
+  color: var(--accent);
+}
+.ec-format button { min-width: 32px; font-size: 14px; }
+.ec-format .ec-bold { font-weight: 700; }
+.ec-format .ec-italic { font: italic 700 15px Georgia, serif; }
+.ec-format .ec-strike { text-decoration: line-through; }
+.ec-format .ec-code { font: 13px Consolas, monospace; }
+.ec-image-menu { flex-direction: column; min-width: 150px; }
+.ec-image-menu span { color: var(--muted); padding: 6px 9px; font-size: 12px; }
+.ec-image-menu button { text-align: left; }
+
+.ec-codes {
+  position: fixed;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 790;
+}
+.ec-codes .ec-language {
+  position: absolute;
+  pointer-events: auto;
+  max-width: min(50%, 180px);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: var(--muted);
+  font: 12px/18px "Segoe UI", "Microsoft YaHei", sans-serif;
+  padding: 3px 7px;
+}
+.ec-language:enabled::after { content: '⌄'; padding-left: 7px; }
+.ec-language:disabled { pointer-events: none; }
+.ec-languages { inset: auto; width: 200px; }
+.ec-languages input {
+  border: 1px solid var(--overlay-border);
+  background: var(--bg);
+  color: var(--fg);
+  border-radius: 5px;
+  width: 100%;
+  padding: 6px 8px;
+  outline-color: var(--accent);
+}
+.ec-choices { max-height: min(215px, 42vh); overflow: auto; margin-top: 4px; }
+.ec-choices button { display: block; width: 100%; text-align: left; }
+.ec-numbers {
+  position: absolute;
+  top: 0;
+  width: 3.2em;
+  padding-right: 0.65em;
+  user-select: none;
+  text-align: right;
+  color: color-mix(in srgb, var(--muted) 80%, var(--reading-code));
+  background: var(--reading-code);
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+.ec-numbers span { position: absolute; right: 0.65em; }
+
+/* Keep all generated UI outside the DOM managed by ProseMirror. */
+#editor .ec-active .toastui-editor-ww-code-block-highlighting::after {
+  display: none;
+  background-image: none;
+}
+body:not(.focus-mode) #editor .ec-active .toastui-editor-ww-code-block-highlighting:not(.mermaid-wysiwyg-code-block) > pre { padding-top: 36px; }
+#editor .ec-active .toastui-editor-contents pre { overflow-x: auto; }
+#editor .ec-active .mermaid-wysiwyg-code-block > pre { padding: 0; border: 0; }
+#editor .ec-numbered .toastui-editor-contents pre:not(.mermaid-wysiwyg-code-block > pre) { padding-left: 4em; }
+#editor .ec-active .toastui-editor-contents pre > code {
+  display: block;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  text-shadow: none;
+  line-height: 1.65;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+#editor .ec-active .toastui-editor-contents pre > code span {
+  line-height: inherit;
+  white-space: inherit;
+}
+#editor .ec-wrap .toastui-editor-contents pre > code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#editor .ec-active .toastui-editor-context-menu {
+  position: fixed;
+  max-height: calc(100vh - 12px);
+  overflow-y: auto;
+  z-index: 8900;
+  background: var(--titlebar-bg);
+  color: var(--fg);
+  border: 1px solid var(--overlay-border);
+  border-radius: 8px;
+  box-shadow: var(--overlay-shadow);
+}
+#editor .ec-active .toastui-editor-context-menu .menu-group { border-color: var(--overlay-border); }
+#editor .ec-active .toastui-editor-context-menu li:not(.disabled):hover { background: var(--btn-bg-hover); }

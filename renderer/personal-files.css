@@ -1,0 +1,98 @@
+.personal-panel {
+  width: min(1080px, 94vw);
+  height: min(720px, 88vh);
+  margin: auto;
+  padding: 0;
+  color: var(--fg);
+  background: var(--reading-surface);
+  border: 1px solid var(--overlay-border);
+  border-radius: 15px;
+  box-shadow: var(--overlay-shadow);
+  overflow: hidden;
+  font-size: 13px;
+}
+.personal-panel[open] { display: flex; flex-direction: column; }
+.personal-panel::backdrop { background: rgb(24 24 27 / 34%); }
+.personal-panel > header, .personal-panel > footer, .pf-rename {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.personal-panel > header, .personal-panel > footer {
+  padding: 12px 18px;
+  background: var(--titlebar-bg);
+}
+.personal-panel > header { border-bottom: 1px solid var(--titlebar-border); }
+.personal-panel > header h2 { font-size: 16px; font-weight: 600; white-space: nowrap; }
+.personal-panel > header span { color: var(--muted); }
+.personal-panel > footer { border-top: 1px solid var(--titlebar-border); }
+.personal-panel > footer span, .pf-info, .pf-note { color: var(--muted); font-size: 12px; }
+.personal-panel button, .personal-panel input {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--overlay-border);
+  background: var(--reading-surface);
+  border-radius: 7px;
+  padding: 7px 10px;
+}
+.personal-panel button { cursor: pointer; }
+.personal-panel button:hover:not(:disabled) { background: var(--btn-bg-hover); }
+.personal-panel button:disabled { opacity: .5; cursor: default; }
+.personal-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.personal-panel .pf-close {
+  border: none;
+  background: transparent;
+  font-size: 22px;
+  padding-block: 2px;
+  margin-left: auto;
+}
+.pf-info { padding: 11px 18px; }
+.pf-info.pf-error, .personal-panel .pf-danger { color: var(--accent); }
+.pf-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-body {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: clamp(175px, 24%, 240px) 1fr;
+  border-top: 1px solid var(--titlebar-border);
+}
+.pf-list { overflow: auto; padding: 8px; border-right: 1px solid var(--titlebar-border); }
+.pf-list button { display: block; width: 100%; text-align: left; border: none; padding: 11px 10px; }
+.pf-list button[aria-pressed=true] { background: var(--btn-bg-hover); color: var(--accent); }
+.pf-list span, .pf-list small { display: block; }
+.pf-list small { margin-top: 5px; font-size: 11px; color: var(--muted); }
+.pf-detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 14px; gap: 10px; }
+.pf-empty { margin: auto; color: var(--muted); text-align: center; }
+.pf-pair { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pf-side { display: flex; flex-direction: column; min-height: 0; }
+.pf-side strong { font-weight: 600; margin-bottom: 9px; }
+.pf-side pre {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 0;
+  background: var(--titlebar-bg);
+  border-radius: 8px;
+  overflow: auto;
+  font: 12px/1.65 var(--reading-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pf-side pre > span { display: block; position: relative; padding: 1px 8px 1px 50px; }
+.pf-side small {
+  position: absolute;
+  left: 0;
+  width: 40px;
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+}
+.pf-edited { background: rgb(205 117 77 / 17%); }
+.pf-side + .pf-side .pf-edited { background: rgb(64 160 119 / 17%); }
+.personal-panel .pf-primary, .personal-panel .pf-danger { margin-left: auto; }
+.personal-panel .pf-primary { color: var(--reading-surface); background: var(--accent); border-color: transparent; }
+.personal-panel button.pf-primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+.pf-image { flex: 1; min-height: 0; display: grid; place-items: center; background: var(--titlebar-bg); border-radius: 8px; overflow: hidden; }
+.pf-image img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.pf-name { overflow-wrap: anywhere; max-height: 46px; overflow: auto; }
+.pf-rename input { min-width: 0; flex: 1; }

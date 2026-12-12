@@ -12,6 +12,7 @@ Markdown阅读器自身采用 [MIT License](LICENSE) 发布。本文登记本项
 | 运行时 | `@toast-ui/editor` | `3.2.2` | MIT | https://github.com/nhn/tui.editor | Markdown 编辑核心、ProseMirror 编辑器封装、主题样式与中文语言包；源码打包进 `renderer/tui-editor/editor-bundle.js`，相关 CSS/语言文件保存在 `renderer/tui-editor/`。 |
 | 运行时 | `@toast-ui/editor-plugin-code-syntax-highlight` | `3.1.0` | MIT | https://github.com/nhn/tui.editor | Toast UI 代码块高亮插件；打包进 `renderer/tui-editor/editor-bundle.js`，全部语言版与样式保存在 `renderer/tui-editor/`。 |
 | 运行时 | `mermaid` | `11.16.1` | MIT | https://github.com/mermaid-js/mermaid | Mermaid 图表解析与渲染；打包进 `renderer/tui-editor/editor-bundle.js`。 |
+| 运行时 | `katex` | `0.16.47` | MIT | https://github.com/KaTeX/KaTeX | 离线数学公式渲染。浏览器脚本和许可证保存在 `renderer/vendor/`。 |
 | 运行时 | `prismjs` | `1.30.0` | MIT | https://github.com/PrismJS/prism | 代码语法高亮基础库与语言定义；随 Toast UI 插件打包。 |
 | 运行时 | `electron` | `31.7.7` | MIT | https://github.com/electron/electron | 桌面窗口、进程模型、菜单、文件与打印能力；随安装包/便携包分发 Electron 运行时。 |
 | 构建工具 | `electron-builder` | `25.1.8` | MIT | https://github.com/electron-userland/electron-builder | Windows NSIS 安装包打包。 |
@@ -21,7 +22,7 @@ Markdown阅读器自身采用 [MIT License](LICENSE) 发布。本文登记本项
 
 ## 传递依赖
 
-上述运行时组件会带入 ProseMirror、DOMPurify、D3、Cytoscape、KaTeX、marked 等传递依赖。`package-lock.json` 是其锁定版本的事实源；完整名称、版本与许可证见自动生成的 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。除非源码直接 `import`，这些包不在此表手工重复登记；若一个传递包被提升为直接依赖，必须同步加入上表。
+上述运行时组件会带入 ProseMirror、DOMPurify、D3、Cytoscape、marked 等传递依赖。锁定版本以 `package-lock.json` 为准。完整名称、版本与许可证见自动生成的 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。提升为直接依赖的包应同步加入上表。
 
 Electron 运行时包含 Chromium 与 Node.js 等组件。Windows 发布目录会保留 Electron 分发包自带的 `LICENSE.electron.txt` 与 `LICENSES.chromium.html`，其中包含其二进制组件和第三方库的完整许可证信息。
 

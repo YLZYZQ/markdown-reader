@@ -4,7 +4,8 @@
   --sb-h: 26px;
   --sidebar-w: 252px;
   --reading-width: 780px;
-  --reading-leading: 1.9;
+  --reading-leading: 1.75;
+  --paragraph-spacing: 0em;
   --reading-serif: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --reading-mono: "SFMono-Regular", Consolas, "Liberation Mono", "Microsoft YaHei Mono", monospace;
 }
@@ -168,6 +169,69 @@ body {
   -webkit-app-region: no-drag;
 }
 .tb-btn:hover { background: var(--btn-bg-hover); }
+#exit-read-only[hidden], #document-warning[hidden], #reload-document[hidden] { display: none; }
+#exit-read-only { color: var(--accent); background: var(--btn-bg-hover); }
+.reader-locked #editor .toastui-editor-defaultUI-toolbar {
+  position: absolute;
+  width: 100%;
+  visibility: hidden;
+  pointer-events: none;
+}
+.reader-locked #btn-find-expand,
+.reader-locked .find-panel.replace-mode .replace-row { display: none; }
+.reader-locked #editor .toastui-editor-main { height: 100% !important; }
+.reader-locked .ProseMirror { cursor: text; }
+#document-warning {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 14px;
+  color: var(--fg);
+  font-size: 13px;
+  background: var(--reading-quote);
+  border-bottom: 1px solid var(--titlebar-border);
+}
+#warning-text { flex: 1 1 250px; }
+#document-warning button, #comparison button {
+  border: 1px solid var(--titlebar-border);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+  border-radius: 5px;
+  padding: 5px 10px;
+}
+#document-warning button:hover, #comparison button:hover { background: var(--btn-bg-hover); }
+#document-warning #review-changes, #comparison #compare-save { background: var(--accent); color: var(--bg); }
+#comparison {
+  width: min(1100px, 94vw);
+  margin: auto;
+  padding: 22px;
+  border: 1px solid var(--titlebar-border);
+  background: var(--titlebar-bg);
+  box-shadow: var(--overlay-shadow);
+  border-radius: 12px;
+  color: var(--fg);
+  font-size: 14px;
+}
+#comparison h2 { font-size: 18px; }
+#comparison p { color: var(--muted); font-size: 13px; margin-top: 6px; }
+#comparison::backdrop { background: rgb(0 0 0 / 32%); }
+.diff-grid { display: grid; gap: 12px; grid-template-columns: repeat(2,minmax(0,1fr)); margin: 18px 0; }
+.diff-grid h3 { font-size: 13px; margin-bottom: 7px; }
+.diff-grid pre {
+  position: relative;
+  padding: 12px;
+  height: 52vh;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--titlebar-border);
+  border-radius: 6px;
+  font: 13px/1.7 var(--reading-mono);
+}
+.diff-grid mark { background: var(--reading-selection); color: var(--fg); }
+#comparison form { display: flex; justify-content: flex-end; gap: 10px; }
 .tb-btn:active { transform: scale(0.95); }
 .icon-btn { width: 34px; padding: 0; font-size: 15px; }
 /* 专注模式激活态：图标着色提示当前状态 */
@@ -349,7 +413,8 @@ body {
   display: flex;
   flex-direction: column;
 }
-#outline-panel[hidden] { display: none; }
+#outline-panel[hidden],
+.outline-item[hidden] { display: none; }
 .outline-list {
   flex: 1;
   overflow: auto;
@@ -545,7 +610,24 @@ body.theme-light .toastui-editor-main .ProseMirror {
 }
 /* 段落与标题 */
 .toastui-editor-contents p { margin: 0.4em 0; }
-.toastui-editor-ww-container .toastui-editor-contents p { margin: 0 0 1.2em; }
+.toastui-editor-ww-container .toastui-editor-contents > p {
+  margin: 0 0 var(--paragraph-spacing);
+  line-height: var(--reading-leading);
+}
+.toastui-editor-md-preview .toastui-editor-contents > p {
+  line-height: var(--reading-leading);
+  margin: 0 0 calc(1em + var(--paragraph-spacing));
+}
+.toastui-editor-md-preview .toastui-editor-contents {
+  /* Leave room below a final heading when the source pane scrolls to it. */
+  padding-bottom: max(140px, 24vh);
+}
+.show-spaces #editor .ProseMirror > :has(> br:only-child)::before {
+  content: '↵';
+  position: absolute;
+  opacity: .42;
+  pointer-events: none;
+}
 .toastui-editor-contents h1 { font-size: 1.9em; margin: 1em 0 0.5em; }
 .toastui-editor-contents h2 { font-size: 1.45em; margin: 1.4em 0 0.5em; }
 .toastui-editor-contents h3 { font-size: 1.2em; margin: 1.2em 0 0.45em; }
@@ -586,6 +668,17 @@ body.theme-light .toastui-editor-main .ProseMirror {
   text-underline-offset: 0.16em;
 }
 .toastui-editor-ww-container .toastui-editor-contents a:hover { text-decoration-color: currentColor; }
+#editor .toastui-editor-ww-container [data-front-matter] {
+  padding: 12px 16px;
+  margin: 0 0 1.5em;
+  border: 1px solid var(--reading-rule);
+  border-radius: 8px;
+  background: var(--reading-code);
+  color: var(--muted);
+  font-family: var(--reading-mono);
+  font-size: 0.875em;
+  line-height: 1.65;
+}
 /* 列表：条目之间留出呼吸感 */
 .toastui-editor-contents ul,
 .toastui-editor-contents ol { margin: 0.4em 0; padding-left: 1.8em; }
@@ -813,6 +906,13 @@ body.theme-dark .find-count.no-result { color: #f85149; }
   align-items: center;
   gap: 14px;
 }
+.status-left { min-width: 0; }
+#status-info { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-right { flex-shrink: 0; white-space: nowrap; }
+@media (max-width: 880px) {
+  .status-right, .status-left { gap: 6px; }
+  #reading-time { display: none; }
+}
 /* 状态栏右侧信息之间的细分隔点（相邻两项都非空才显示） */
 .status-right > span:not(:empty) + span:not(:empty)::before {
   content: "·";
@@ -829,7 +929,9 @@ body.theme-dark .find-count.no-result { color: #f85149; }
   z-index: 9001;
   top: calc(var(--tb-h) - 2px);
   right: 12px;
-  width: min(272px, calc(100vw - 24px));
+  width: min(300px, calc(100vw - 24px));
+  max-height: calc(100vh - var(--tb-h) - 10px);
+  overflow-y: auto;
   padding: 12px;
   border: 1px solid var(--titlebar-border);
   border-radius: 9px;

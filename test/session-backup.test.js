@@ -25,6 +25,15 @@ test('write + read roundtrip preserves the session', () => {
   assert.deepEqual(readSessionBackup(dir), session);
 });
 
+test('restore keeps validated source metadata and the original version hash', () => {
+  const dir = tempDir();
+  const documentFormat = { encoding: 'utf-16le', hadBom: true, eol: '\r\n', version: 'a'.repeat(64) };
+  writeSessionBackup(dir, { content: '稿件', documentFormat });
+  assert.deepEqual(readSessionBackup(dir).documentFormat, documentFormat);
+  writeSessionBackup(dir, { content: '稿件', documentFormat: { ...documentFormat, eol: 'invalid' } });
+  assert.equal(readSessionBackup(dir).documentFormat, undefined);
+});
+
 test('read returns null when no backup exists', () => {
   assert.equal(readSessionBackup(tempDir()), null);
 });

@@ -13,12 +13,37 @@ contextBridge.exposeInMainWorld('api', {
   openPath: (filePath) => ipcRenderer.invoke('file:openPath', filePath),
   takeStartupDocument: () => ipcRenderer.invoke('startup:takeDocument'),
   notifyRendererReady: () => ipcRenderer.send('app:rendererReady'),
+  libraryVisit: (filePath) => ipcRenderer.send('library:visit', filePath),
+  onLibraryState: (cb) => on('library:state', cb),
+  libraryPick: () => ipcRenderer.invoke('library:pick'),
+  libraryUnpin: (root) => ipcRenderer.invoke('library:unpin', root),
+  libraryFavorite: (filePath) => ipcRenderer.invoke('library:favorite', filePath),
+  libraryScan: (request) => ipcRenderer.invoke('library:scan', request),
+  libraryDrop: (() => {
+    // 只有原生拖放事件带来的路径可临时作为项目目录；网页不能用任意字符串授权目录。
+    const dropped = new Set();
+    let reset;
+    window.addEventListener('drop', (event) => {
+      if (!event.isTrusted || !event.dataTransfer) return;
+      dropped.clear();
+      for (const file of Array.from(event.dataTransfer.files)) dropped.add(webUtils.getPathForFile(file));
+      clearTimeout(reset);
+      reset = setTimeout(() => dropped.clear(), 10000);
+    }, true);
+    return (folder) => dropped.delete(folder)
+      ? ipcRenderer.invoke('library:drop', folder)
+      : Promise.resolve({ notDirectory: true });
+  })(),
   listDirectoryForDocument: (filePath) =>
     ipcRenderer.invoke('directory:listForDocument', filePath),
-  saveFile: (filePath, content) => ipcRenderer.invoke('file:save', filePath, content),
+  searchDirectory: (query) => ipcRenderer.invoke('directory:search', query),
+  saveFile: (filePath, content, options = {}) => ipcRenderer.invoke('file:save', filePath, content, options),
   getPathForFile: (file) => webUtils.getPathForFile(file),
   confirmReplace: () => ipcRenderer.invoke('document:confirmReplace'),
   setDocumentDirty: (dirty) => ipcRenderer.send('document:setDirty', Boolean(dirty)),
+  selectTab: (id, closing) => ipcRenderer.send('tabs:select', id, Boolean(closing)),
+  dropTab: id => ipcRenderer.send('tabs:drop', id),
+  finishTabs: (discarded) => ipcRenderer.send('tabs:finish', discarded),
   activateDocument: (filePath) => ipcRenderer.send('document:activate', filePath),
   closeAfterSave: () => ipcRenderer.send('window:closeAfterSave'),
   stopWatchingDocument: () => ipcRenderer.send('document:stopWatching'),
@@ -36,6 +61,11 @@ contextBridge.exposeInMainWorld('api', {
 
   // 最近打开
   getRecentDocuments: () => ipcRenderer.invoke('recent:get'),
+  listVersions: (doc) => ipcRenderer.invoke('personal:versions', doc),
+  readVersion: (doc, id) => ipcRenderer.invoke('personal:version', doc, id),
+  clearVersions: (doc, all) => ipcRenderer.invoke('personal:clearVersions', doc, all),
+  listAssets: (doc, sources) => ipcRenderer.invoke('personal:assets', doc, sources),
+  renameAsset: (doc, src, name) => ipcRenderer.invoke('personal:renameAsset', doc, src, name),
 
   // 打印与导出（渲染进程传当前 markdown 快照与建议保存路径）
   printDocument: (markdown) => ipcRenderer.invoke('print:document', markdown),

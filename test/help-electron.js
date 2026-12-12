@@ -110,9 +110,10 @@ app.whenReady().then(async () => {
   assert(wheelScroll.scrollTop > 0, JSON.stringify(wheelScroll));
   await win.webContents.executeJavaScript('document.querySelector(".help-main").scrollTop = 0');
   await wait(80);
-  fs.mkdirSync(path.join(__dirname, 'audit-shots'), { recursive: true });
+  const shots = path.join(__dirname, '..', 'release', 'audit-shots');
+  fs.mkdirSync(shots, { recursive: true });
   fs.writeFileSync(
-    path.join(__dirname, 'audit-shots', 'help-light-wide.png'),
+    path.join(shots, 'help-light-wide.png'),
     (await win.webContents.capturePage()).toPNG()
   );
 
@@ -167,7 +168,7 @@ app.whenReady().then(async () => {
   assert.equal(cream.hasClass, true);
   assert.equal(cream.background, 'rgb(251, 247, 236)');
   fs.writeFileSync(
-    path.join(__dirname, 'audit-shots', 'help-dark-about.png'),
+    path.join(shots, 'help-dark-about.png'),
     (await win.webContents.capturePage()).toPNG()
   );
 
@@ -191,7 +192,7 @@ app.whenReady().then(async () => {
   assert(compact.asideHeight < 80, JSON.stringify(compact));
 
   const image = await win.webContents.capturePage();
-  fs.writeFileSync(path.join(__dirname, 'audit-shots', 'help-dark-compact.png'), image.toPNG());
+  fs.writeFileSync(path.join(shots, 'help-dark-compact.png'), image.toPNG());
 
   assert.deepEqual(errors, []);
   clearTimeout(timeout);

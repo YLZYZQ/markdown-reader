@@ -69,6 +69,23 @@ test('a same-size external edit immediately after an own save is still reported'
   assert.deepEqual(changes, ['modified'], 'duplicate directory events are ignored');
 });
 
+test('external deletion notifies once and recreation triggers a new change', async (t) => {
+  const { watcher, requests, changes, changed } = mockWatcher(t);
+  watcher.watch('doc.md');
+  requests[0].resolve({ mtimeMs: 1, size: 10 });
+  await flushPromises();
+  for (let i = 1; i <= 2; i++) {
+    await changed();
+    requests[i].reject(Object.assign(new Error(), { code: 'ENOENT' }));
+    await flushPromises();
+  }
+  assert.deepEqual(changes, ['deleted']);
+  await changed();
+  requests[3].resolve({ mtimeMs: 1, size: 10 });
+  await flushPromises();
+  assert.deepEqual(changes, ['deleted', 'modified']);
+});
+
 for (const action of ['stop', 'switch']) {
   test(`in-flight inspection cannot notify or overwrite a baseline after ${action}`, async (t) => {
     const { watcher, requests, handles, changes, changed } = mockWatcher(t);

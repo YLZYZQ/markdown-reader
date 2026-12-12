@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { writeDocumentAtomically } = require('../lib/atomic-file');
+const { writeDocumentAtomically, currentVersion } = require('../lib/atomic-file');
 
 async function fixture(t) {
   const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'md-reader-atomic-'));
@@ -31,6 +31,28 @@ test('creates a new document and supports an intentionally empty document', asyn
   await writeDocumentAtomically(target, '');
   assert.equal(await fs.promises.readFile(target, 'utf8'), '');
   assert.deepEqual(await fs.promises.readdir(directory), ['document.md']);
+});
+
+test('version check catches a same-size external edit after the temporary file is written', async (t) => {
+  const { directory, target } = await fixture(t);
+  await fs.promises.writeFile(target, 'before');
+  const baseline = await currentVersion(target);
+  const adapter = {
+    ...fs.promises,
+    async stat(filePath) {
+      assert.equal((await fs.promises.readdir(directory)).length, 2);
+      await fs.promises.writeFile(filePath, 'edited');
+      return fs.promises.stat(filePath);
+    }
+  };
+  await assert.rejects(writeDocumentAtomically(target, 'local', adapter, baseline), { code: 'ESTALE' });
+  assert.equal(await fs.promises.readFile(target, 'utf8'), 'edited');
+  assert.deepEqual(await fs.promises.readdir(directory), ['document.md']);
+  await fs.promises.unlink(target);
+  await assert.rejects(writeDocumentAtomically(target, 'local', fs.promises, baseline), { code: 'ESTALE' });
+  assert.deepEqual(await fs.promises.readdir(directory), []);
+  await writeDocumentAtomically(target, Buffer.from('恢复'), fs.promises, null);
+  assert.equal(await fs.promises.readFile(target, 'utf8'), '恢复');
 });
 
 for (const stage of ['write', 'sync', 'rename']) {

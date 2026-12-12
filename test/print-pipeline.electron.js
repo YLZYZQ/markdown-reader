@@ -5,6 +5,10 @@
 const { app, BrowserWindow } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('node:os');
+
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-print-'));
+app.setPath('userData', scratch);
 
 let finished = false;
 const timeout = setTimeout(() => finish(new Error('print pipeline test timed out')), 60000);
@@ -36,6 +40,8 @@ app.whenReady().then(async () => {
       '',
       '正文**加粗**与 \`code\`。',
       '',
+      '![文档图片](images/sample.png)',
+      '',
       '```mermaid',
       'flowchart LR',
       'A[输入] --> B[处理]',
@@ -62,6 +68,12 @@ app.whenReady().then(async () => {
   }
   report.ready = ready;
   console.error('[PROGRESS] ready=' + ready);
+  const sources = await win.webContents.executeJavaScript('window.getPrintImageSources()');
+  const icon = fs.readFileSync(path.join(__dirname, '..', 'build', 'icon.png'));
+  const entries = [['images/sample.png', 'data:image/png;base64,' + icon.toString('base64')]];
+  const missing = await win.webContents.executeJavaScript(`window.preparePrintImages(${JSON.stringify(entries)})`);
+  report.imageReady = sources.includes('images/sample.png') && !missing.length &&
+    await win.webContents.executeJavaScript("document.querySelector('.toastui-editor-md-preview img').naturalWidth > 0");
 
   const state = await win.webContents.executeJavaScript(`(() => {
     const preview = document.querySelector('.toastui-editor-md-preview');
@@ -84,7 +96,7 @@ app.whenReady().then(async () => {
   const pdf = await win.webContents.printToPDF({ printBackground: true, pageSize: 'A4' });
   report.pdfHeader = pdf.slice(0, 5).toString('ascii');
   report.pdfBytes = pdf.length;
-  fs.writeFileSync(path.join(__dirname, 'audit-shots', 'v1.3-sample.pdf'), pdf);
+  fs.writeFileSync(path.join(scratch, 'sample.pdf'), pdf);
 
   const htmlBody = await win.webContents.executeJavaScript('window.buildExportHtmlBody()');
   report.htmlHasSvg = htmlBody.includes('<svg');
@@ -92,7 +104,7 @@ app.whenReady().then(async () => {
 
   win.destroy();
 
-  const ok = report.ready && report.sourcePaneHidden && report.toolbarHidden && report.svgCount === 1 &&
+  const ok = report.ready && report.imageReady && report.sourcePaneHidden && report.toolbarHidden && report.svgCount === 1 &&
     report.headingText === '项目报告' && report.pdfHeader === '%PDF-' && report.pdfBytes > 10000 &&
     report.htmlHasSvg && report.htmlHasHeading && report.strongCount >= 1 && report.tableCount === 1;
   if (!ok) finish(new Error('print pipeline regression: ' + JSON.stringify(report)));

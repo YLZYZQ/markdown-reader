@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { MAX_DOCUMENT_BYTES, readDocumentContent } = require('../lib/doc-reader');
+const { MAX_DOCUMENT_BYTES, readDocumentContent, encodeDocumentContent, documentVersion } = require('../lib/doc-reader');
 
 function tempFile(name, content) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doc-reader-test-'));
@@ -75,4 +75,30 @@ test('allows empty files', async () => {
   const filePath = tempFile('empty.md', '');
   const result = await readDocumentContent(filePath);
   assert.equal(result.content, '');
+});
+
+test('source encoding, BOM and line endings survive edits and unchanged round trips', async () => {
+  for (const encoding of ['utf8', 'utf-16le', 'utf-16be']) {
+    for (const eol of ['\r\n', '\r', '\n']) {
+      const original = '\ufeff甲' + eol + eol + '乙' + eol;
+      const raw = Buffer.from('\ufeff' + original, encoding === 'utf8' ? 'utf8' : 'utf16le');
+      if (encoding === 'utf-16be') raw.swap16();
+      const filePath = tempFile('format.md', raw);
+      const document = await readDocumentContent(filePath);
+      assert.equal(document.version, documentVersion(raw));
+      assert.equal(document.encoding, encoding);
+      assert.equal(document.content, original);
+      assert.equal(document.eol, eol);
+      assert.deepEqual(encodeDocumentContent(original, document), raw);
+      fs.writeFileSync(filePath, encodeDocumentContent('更新\n\n正文\n', document));
+      assert.equal((await readDocumentContent(filePath)).content, '更新' + eol + eol + '正文' + eol);
+    }
+  }
+});
+
+test('malformed UTF-8 and UTF-16 never silently decode into replacement characters', async () => {
+  for (const bytes of [[0xd6, 0xd0, 0xce, 0xc4], [0xff, 0xfe, 0x42], [0xfe, 0xff, 0xd8, 0]]) {
+    const filePath = tempFile('invalid.md', Buffer.from(bytes));
+    await assert.rejects(readDocumentContent(filePath), { i18nKey: 'errors.invalidEncoding' });
+  }
 });

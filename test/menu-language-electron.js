@@ -26,13 +26,13 @@ const timeout = setTimeout(() => {
   app.exit(1);
 }, 30000);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function waitForPreference(language) {
+async function waitForPreference(language, theme) {
   for (let attempt = 0; attempt < 40; attempt++) {
     const stored = JSON.parse(fs.readFileSync(path.join(userData, 'preferences.json'), 'utf8'));
-    if (stored.menuLanguage === language) return stored;
+    if (stored.menuLanguage === language && (!theme || stored.theme === theme)) return stored;
     await wait(50);
   }
-  assert.fail(`Language preference was not persisted: ${language}`);
+  assert.fail(`Preferences were not persisted: ${language} ${theme || ''}`);
 }
 async function waitForEditor(win) {
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -204,20 +204,25 @@ app.whenReady().then(async () => {
     const cream = findMenuItem(Menu.getApplicationMenu().items, 'Cream White');
     assert(cream, 'Cream White menu item not found');
     cream.click(cream, window, {});
-    await wait(450);
-
-    const rendererTheme = await window.webContents.executeJavaScript(`(${(() => ({
+    // A background window can receive its first paint after the CSS transition delay.
+    window.webContents.setBackgroundThrottling(false);
+    const readTheme = () => window.webContents.executeJavaScript(`(${(() => ({
       themeClass: document.body.className,
       hasCreamClass: document.body.classList.contains('theme-cream'),
       background: getComputedStyle(document.body).backgroundColor
     })).toString()})()`);
+    let rendererTheme = await readTheme();
+    for (let i = 0; i < 60 && rendererTheme.background !== 'rgb(251, 247, 236)'; i++) {
+      await wait(50);
+      rendererTheme = await readTheme();
+    }
     assert.equal(rendererTheme.hasCreamClass, true, JSON.stringify(rendererTheme));
     assert.equal(rendererTheme.background, 'rgb(251, 247, 236)', JSON.stringify(rendererTheme));
 
-    const stored = JSON.parse(fs.readFileSync(path.join(userData, 'preferences.json'), 'utf8'));
+    const stored = await waitForPreference('en-US', 'cream');
     assert.equal(stored.menuLanguage, 'en-US');
     assert.equal(stored.theme, 'cream');
-    const shots = path.join(__dirname, 'audit-shots');
+    const shots = path.join(__dirname, '..', 'release', 'audit-shots');
     fs.mkdirSync(shots, { recursive: true });
     await window.webContents.executeJavaScript(`(() => {
       window.editor.eventEmitter.emit('closePopup');

@@ -202,6 +202,29 @@ app.whenReady().then(async () => {
   assert.equal(state.content, 'Typed while loading');
   assert.equal(state.dirty, true);
 
+  // Never install a stale read over a more recent save to the same path.
+  for (const samePath of [true, false]) {
+    await load();
+    const delayed = deferred();
+    const filePath = samePath ? paths.a : paths.b;
+    const previousReads = calls.reads.length;
+    readReplies.push(delayed.promise);
+    await start('testDuringRead', 'openFile()');
+    await waitFor(() => calls.reads.length === previousReads + 1, 'read from file dialog');
+    await edit('Saved while reading');
+    confirmReplies.push('save');
+    saveReplies.push(savedReply);
+    if (!samePath) readReplies.push({ filePath, content: 'Fresh B', baseUrl });
+    delayed.resolve({ filePath, content: 'Old copy', baseUrl });
+    assert.equal(await evaluate('window.testDuringRead'), true);
+    state = await snapshot();
+    assert.equal(state.content, samePath ? 'Saved while reading' : 'Fresh B');
+    assert.equal(state.savedContent, state.content);
+    assert.equal(state.dirty, false);
+    assert.equal(state.path, filePath);
+    assert.deepEqual(calls.reads.slice(previousReads), samePath ? ['dialog'] : ['dialog', paths.b]);
+  }
+
   // File identity must remain A until its in-flight save has settled.
   await load();
   await edit('Save before switch');
@@ -283,6 +306,6 @@ app.whenReady().then(async () => {
   }
   assert.equal(readReplies.length + saveReplies.length + confirmReplies.length, 0, 'Unused mocked reply');
   assert.deepEqual(pageErrors, [], 'Renderer emitted errors');
-  console.log('Document lifecycle: 9 deferred-IPC and state regressions passed.');
+  console.log('Document lifecycle, including edits saved during a pending read, passed.');
   finish();
 }).catch(finish);

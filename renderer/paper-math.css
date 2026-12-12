@@ -1,0 +1,22 @@
+.toastui-editor-contents .paper-math {
+  color: inherit;
+  font-size: 1.06em;
+  white-space: nowrap;
+}
+.toastui-editor-contents .paper-math math {
+  font-family: math, "Cambria Math", serif;
+  color: inherit;
+}
+.toastui-editor-contents .paper-math-block {
+  display: block;
+  overflow-x: auto;
+  padding: 0.6em 0;
+  text-align: center;
+  break-inside: avoid;
+}
+.toastui-editor-contents .paper-math-hidden {
+  display: none !important;
+}
+@media print {
+  .toastui-editor-contents .paper-math-block { overflow: visible; }
+}

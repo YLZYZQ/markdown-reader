@@ -8,16 +8,17 @@ const fsp = fs.promises;
 const { randomUUID } = require('node:crypto');
 const {
   getDocumentBaseUrl,
-  getMarkdownImageUrl,
+  isSupportedImagePath,
   normalizeFileSystemPath,
   normalizeDocumentPath,
   pathKey,
   sanitizeImageFileName
 } = require('./lib/file-utils');
 const { listDirectoryTree, listDocumentTree } = require('./lib/file-tree');
+const { searchDirectoryForDocument, LIMITS: SEARCH_LIMITS } = require('./lib/folder-search');
 const { parseFileArg } = require('./lib/cli-args');
-const { readDocumentContent } = require('./lib/doc-reader');
-const { writeDocumentAtomically } = require('./lib/atomic-file');
+const { readDocumentContent, encodeDocumentContent, documentVersion } = require('./lib/doc-reader');
+const { writeDocumentAtomically, currentVersion } = require('./lib/atomic-file');
 const { createDocumentWatcher } = require('./lib/doc-watcher');
 const { resolveSaveChord } = require('./lib/save-chord');
 const { loadPreferences, savePreferences, sanitizePreferences, boundsIntersectDisplay } = require('./lib/preferences');
@@ -26,9 +27,11 @@ const { clearSessionBackup, readSessionBackups, writeSessionBackup } = require('
 const { fetchLatestRelease, isNewerVersion } = require('./lib/update-checker');
 const { formatMenuLabel, getMenuLabels, MENU_LANGUAGES } = require('./lib/menu-labels');
 const appI18n = require('./lib/app-i18n');
+const { installPersonalFiles, assetDirectory, imageUrl } = require('./lib/personal-files');
 
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const authorizedDocumentPaths = new Set();
+const savingPaths = new Set();
 
 const windowContexts = new Map();
 let activeWindow = null;
@@ -53,6 +56,9 @@ if (portableExecutableDir) {
 // 用户偏好（主题/窗口/缩放），userData/preferences.json 单一事实源。
 const preferencesFilePath = () => path.join(app.getPath('userData'), 'preferences.json');
 let preferences = loadPreferences(preferencesFilePath());
+const documentHistory = installPersonalFiles({
+  app, ipcMain, getWindowContext, assertAuthorizedDocument, language: () => preferences.menuLanguage
+});
 let preferencesSaveTimer = null;
 let menuBuilt = false;
 
@@ -88,6 +94,9 @@ function recordRecentDocument(filePath) {
 
 function clearRecentDocuments() {
   recentEntries = [];
+  for (const context of windowContexts.values()) {
+    context.window?.webContents.send('editor:command', 'clearPositions');
+  }
   try {
     saveRecent(recentFilePath(), recentEntries);
   } catch (_) { /* 忽略 */ }
@@ -99,7 +108,12 @@ function updatePreferences(patch) {
   preferences = sanitizePreferences({ ...preferences, ...patch });
   if (preferencesSaveTimer) clearTimeout(preferencesSaveTimer);
   preferencesSaveTimer = setTimeout(flushPreferences, 300);
-  if (menuBuilt && ('theme' in patch || 'menuLanguage' in patch)) buildMenu();
+  if (menuBuilt && ('theme' in patch || 'menuLanguage' in patch || 'autoSave' in patch)) buildMenu();
+  if ('autoSave' in patch) {
+    for (const context of windowContexts.values()) {
+      context.window.webContents.send('editor:command', 'autoSaveChanged', { enabled: preferences.autoSave });
+    }
+  }
   if ('menuLanguage' in patch) {
     for (const context of windowContexts.values()) {
       context.window?.webContents.send('editor:command', 'setLanguage', { language: preferences.menuLanguage });
@@ -237,6 +251,7 @@ function findWindowByDocumentPath(filePath) {
   const target = pathKey(normalizeDocumentPath(filePath));
   for (const context of windowContexts.values()) {
     if (context.documentPath && pathKey(context.documentPath) === target) return context.window;
+    if ([...context.parked.values()].some(tab => tab.documentPath && pathKey(tab.documentPath) === target)) return context.window;
   }
   return null;
 }
@@ -246,6 +261,7 @@ function openDocumentWindow(filePath) {
   const existing = findWindowByDocumentPath(filePath);
   if (existing) {
     focusWindow(existing);
+    existing.webContents.send('system:openDocument', filePath);
     return;
   }
   focusWindow(createWindow(filePath));
@@ -289,14 +305,16 @@ function assertAuthorizedTreePath(filePath, context) {
   throw new Error(appI18n.t(preferences.menuLanguage, 'errors.unauthorizedDirectory'));
 }
 
-async function readDocument(filePath) {
+async function readDocument(filePath, context) {
   const normalized = normalizeDocumentPath(filePath);
-  const { content } = await readDocumentContent(normalized);
+  const { content, ...format } = await readDocumentContent(normalized);
   authorizeDocument(normalized);
+  context.pendingRead = { key: pathKey(normalized), format };
   return {
     canceled: false,
     filePath: normalized,
     content,
+    ...format,
     baseUrl: getDocumentBaseUrl(normalized)
   };
 }
@@ -307,7 +325,7 @@ async function getUniqueImagePath(imageDir, fileName) {
     const candidateName = index === 0 ? fileName : `${parsed.name}-${index}${parsed.ext}`;
     const candidatePath = path.join(imageDir, candidateName);
     try {
-      await fsp.access(candidatePath, fs.constants.F_OK);
+      await fsp.lstat(candidatePath);
     } catch (error) {
       if (error && error.code === 'ENOENT') return { candidateName, candidatePath };
       throw error;
@@ -322,8 +340,7 @@ async function saveImageBuffer(mdFilePath, fileName, arrayBuffer) {
   if (arrayBuffer.byteLength === 0) throw new TypeError(appI18n.t(preferences.menuLanguage, 'errors.emptyImage'));
   if (arrayBuffer.byteLength > MAX_IMAGE_BYTES) throw new TypeError(appI18n.t(preferences.menuLanguage, 'errors.imageTooLarge'));
 
-  const imageDir = path.join(path.dirname(documentPath), 'images');
-  await fsp.mkdir(imageDir, { recursive: true });
+  const imageDir = await assetDirectory(documentPath);
 
   // 使用独占写入处理并发插入时的同名竞争。
   let nextName = safeName;
@@ -341,7 +358,7 @@ async function saveImageBuffer(mdFilePath, fileName, arrayBuffer) {
   }
 
   return {
-    markdownUrl: getMarkdownImageUrl(nextName),
+    markdownUrl: imageUrl(path.join(path.basename(imageDir), nextName)),
     alt: path.basename(nextName, path.extname(nextName))
   };
 }
@@ -392,7 +409,7 @@ async function promptForClose(context) {
   }
 }
 
-function createWindow(startupDocumentPath = null, recovery = null) {
+function createWindow(startupDocumentPath = null, recovery = null, restoreTabs = false) {
   const context = {
     id: null,
     window: null,
@@ -403,13 +420,20 @@ function createWindow(startupDocumentPath = null, recovery = null) {
     backupId: recovery?.id || randomUUID(),
     recoverySession: recovery?.session || null,
     documentPath: recovery?.session?.filePath || startupDocumentPath,
+    documentFormat: null,
+    pendingRead: null,
+    tabId: 1,
+    parked: new Map(),
+    restoreTabs,
+    primaryWindow: windowContexts.size === 0,
+    folderSearch: null,
     startupDocumentPath,
     watcher: null
   };
   context.watcher = createDocumentWatcher({
-    onExternalChange: () => {
+    onExternalChange: (kind) => {
       if (!context.window || context.window.isDestroyed()) return;
-      context.window.webContents.send('file:externalChanged', 'modified');
+      context.window.webContents.send('file:externalChanged', kind, context.tabId);
     }
   });
 
@@ -443,6 +467,7 @@ function createWindow(startupDocumentPath = null, recovery = null) {
     height,
     minWidth: 720,
     minHeight: 500,
+    autoHideMenuBar: true,
     x,
     y,
     backgroundColor: themeBackgroundColor(resolvedTheme()),
@@ -499,6 +524,11 @@ function createWindow(startupDocumentPath = null, recovery = null) {
         updatePreferences({ windowBounds: { ...bounds, maximized: window.isMaximized() } });
       }
     }
+    if (!context.allowClose && [...context.parked.values()].some(tab => tab.dirty)) {
+      event.preventDefault();
+      window.webContents.send('editor:command', 'closeTabs');
+      return;
+    }
     if (!context.dirty && !context.recoverySession) clearSessionBackup(app.getPath('userData'), context.backupId);
     if (context.allowClose || !context.dirty) return;
     event.preventDefault();
@@ -506,6 +536,7 @@ function createWindow(startupDocumentPath = null, recovery = null) {
   });
   window.on('closed', () => {
     windowContexts.delete(context.id);
+    context.folderSearch?.abort();
     context.watcher.stop();
     if (activeWindow === window) activeWindow = null;
   });
@@ -537,6 +568,7 @@ ipcMain.handle('file:open', async (event) => {
   const existingWindow = findWindowByDocumentPath(result.filePaths[0]);
   if (existingWindow && existingWindow !== context.window) {
     focusWindow(existingWindow);
+    existingWindow.webContents.send('system:openDocument', result.filePaths[0]);
     return { canceled: true };
   }
   try {
@@ -552,6 +584,7 @@ ipcMain.handle('file:openPath', async (event, filePath) => {
   const existingWindow = findWindowByDocumentPath(filePath);
   if (existingWindow && existingWindow !== context.window) {
     focusWindow(existingWindow);
+    existingWindow.webContents.send('system:openDocument', filePath);
     return { canceled: true };
   }
   try {
@@ -567,9 +600,9 @@ ipcMain.handle('startup:takeDocument', async (event) => {
   const filePath = context.startupDocumentPath;
   context.startupDocumentPath = null;
   context.documentPath = null;
-  if (!filePath) return { canceled: true };
+  if (!filePath) return { canceled: true, restoreTabs: context.restoreTabs };
   try {
-    return await readDocument(filePath, context);
+    return { ...await readDocument(filePath, context), primaryWindow: context.primaryWindow };
   } catch (error) {
     return errorResult(error);
   }
@@ -578,6 +611,51 @@ ipcMain.handle('startup:takeDocument', async (event) => {
 ipcMain.on('app:rendererReady', (event) => {
   const context = getWindowContext(event);
   if (context) context.rendererReady = true;
+});
+
+// Only the active tab owns the watcher. Park the exact disk baseline, never
+// adopt a newer hash merely because a tab was selected again.
+ipcMain.on('tabs:select', (event, id, closing) => {
+  const ctx = getWindowContext(event);
+  if (!ctx || ctx.recoverySession || !Number.isSafeInteger(id) || id === ctx.tabId) return;
+  const { documentPath, documentFormat, dirty, backupId } = ctx;
+  ctx.folderSearch?.abort();
+  ctx.watcher.stop();
+  if (closing) clearSessionBackup(app.getPath('userData'), backupId);
+  else ctx.parked.set(ctx.tabId, { documentPath, documentFormat, dirty, backupId });
+  const next = ctx.parked.get(id);
+  ctx.parked.delete(id);
+  Object.assign(ctx, next || { documentPath: null, documentFormat: null, dirty: false, backupId: randomUUID() });
+  ctx.tabId = id;
+  if (!next) return; // The pending file:open result will be activated next.
+  ctx.pendingRead = null;
+  if (!next.documentPath) return;
+  ctx.watcher.watch(next.documentPath);
+  const notify = (version) => {
+    if (ctx.tabId === id && ctx.documentFormat === next.documentFormat && !ctx.window.isDestroyed()
+        && version !== next.documentFormat?.version) {
+      ctx.window.webContents.send('file:externalChanged', 'modified', id);
+    }
+  };
+  void currentVersion(next.documentPath).then(notify, () => notify('unreadable'));
+});
+
+ipcMain.on('tabs:finish', (event, discarded) => {
+  const ctx = getWindowContext(event);
+  if (!ctx || !Array.isArray(discarded) || ctx.recoverySession) return;
+  const states = [[ctx.tabId, ctx], ...ctx.parked.entries()];
+  if (states.some(([id, tab]) => tab.dirty && !discarded.includes(id))) return;
+  for (const [, tab] of states) clearSessionBackup(app.getPath('userData'), tab.backupId);
+  ctx.allowClose = true;
+  ctx.window.close();
+});
+
+ipcMain.on('tabs:drop', (event, id) => {
+  const ctx = getWindowContext(event);
+  const tab = ctx?.parked.get(id);
+  if (!tab || tab.dirty) return;
+  clearSessionBackup(app.getPath('userData'), tab.backupId);
+  ctx.parked.delete(id);
 });
 
 ipcMain.handle('directory:listForDocument', async (event, filePath) => {
@@ -596,13 +674,45 @@ ipcMain.handle('directory:listForDocument', async (event, filePath) => {
   }
 });
 
-ipcMain.handle('file:save', async (event, filePath, content) => {
+require('./lib/library').registerLibrary({
+  app, ipcMain, dialog, contexts: windowContexts, language: () => preferences.menuLanguage
+});
+
+ipcMain.handle('directory:search', async (event, query) => {
+  const context = getWindowContext(event);
+  const { errors } = appI18n.getDictionary(preferences.menuLanguage);
+  const empty = { hits: [], truncated: false };
+  context?.folderSearch?.abort();
+  if (!context?.documentPath) return { ...empty, error: errors.unauthorizedDirectory };
+  if (typeof query !== 'string' || query.length > SEARCH_LIMITS.maxQueryLength || /[\r\n]/.test(query)) {
+    const error = preferences.menuLanguage === 'en-US'
+      ? 'Enter a single line of up to 256 characters.'
+      : '请输入不超过 256 个字符的单行关键词。';
+    return { ...empty, error };
+  }
+  if (!query.trim()) return empty;
+  const controller = new AbortController();
+  context.folderSearch = controller;
+  try {
+    const documentPath = assertAuthorizedDocument(context.documentPath);
+    return await searchDirectoryForDocument(documentPath, query, { signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) return { ...empty, canceled: true };
+    return { ...empty, ...errorResult(error) };
+  } finally {
+    if (context.folderSearch === controller) context.folderSearch = null;
+  }
+});
+
+ipcMain.handle('file:save', async (event, filePath, content, options = {}) => {
   const context = getWindowContext(event);
   const u = appI18n.getDictionary(preferences.menuLanguage);
   if (!context) return errorResult(u.errors.invalidSource);
   if (typeof content !== 'string') return errorResult(u.errors.invalidContent);
 
+  const conflict = { conflict: true, error: u.errors.documentConflict };
   let targetPath;
+  let lockedKey;
   try {
     if (filePath) {
       targetPath = assertAuthorizedDocument(filePath);
@@ -619,19 +729,49 @@ ipcMain.handle('file:save', async (event, filePath, content) => {
       targetPath = normalizeDocumentPath(result.filePath);
     }
 
-    await writeDocumentAtomically(targetPath, content);
+    const key = pathKey(targetPath);
+    const sameDocument = context.documentPath && pathKey(context.documentPath) === key;
+    if (!sameDocument && findWindowByDocumentPath(targetPath)) {
+      return errorResult(preferences.menuLanguage === 'en-US' ? 'This file is already open.' : '文件已在其他标签或窗口打开。');
+    }
+    if ((filePath && !sameDocument) || savingPaths.has(key)) return conflict;
+    if (sameDocument && !filePath && options?.copyOnly) return { reviewRequired: true };
+    lockedKey = key;
+    savingPaths.add(key);
+    const { encoding = 'utf8', hadBom = false, eol = '\n', version, legacyRecovery } = context.documentFormat || {};
+    // 只有明确覆盖或另存到新路径才能接纳磁盘上的最新版本；读过但尚未激活的候选文件不算。
+    const overwrite = options?.overwrite === true && !options?.silent;
+    if (sameDocument && !overwrite && (!version || (legacyRecovery && options?.silent))) return conflict;
+    let expectedVersion;
+    if (sameDocument && !overwrite) expectedVersion = version;
+    else if (sameDocument && overwrite && options.expectedVersion !== undefined) {
+      // 比较页面展示的是这一次读取的版本，确认期间再次修改必须重新比较。
+      expectedVersion = options.expectedVersion;
+    } else expectedVersion = await currentVersion(targetPath);
+    const bytes = encodeDocumentContent(content, { encoding, hadBom, eol });
+    if (options?.historyEnabled !== false) {
+      await documentHistory.capture(targetPath, expectedVersion, bytes, options?.historyLimitMB);
+    }
+    await writeDocumentAtomically(targetPath, bytes, fsp, expectedVersion);
     authorizeDocument(targetPath);
+    if (!sameDocument) context.folderSearch?.abort();
     context.documentPath = targetPath;
+    context.documentFormat = { encoding, hadBom, eol, version: documentVersion(bytes) };
+    // 读取另一个候选期间用户可能又编辑并保存了当前文档，保留尚待激活的候选。
+    if (context.pendingRead?.key === key) context.pendingRead = null;
     await context.watcher.markOwnWrite(targetPath);
     context.watcher.watch(targetPath);
     recordRecentDocument(targetPath);
     return {
       canceled: false,
       filePath: targetPath,
+      ...context.documentFormat,
       baseUrl: getDocumentBaseUrl(targetPath)
     };
   } catch (error) {
-    return errorResult(error);
+    return error.code === 'ESTALE' || (filePath && error.code === 'ENOENT') ? conflict : errorResult(error);
+  } finally {
+    if (lockedKey) savingPaths.delete(lockedKey);
   }
 });
 
@@ -658,6 +798,15 @@ ipcMain.on('document:activate', (event, filePath) => {
   if (!context) return;
   try {
     const normalized = assertAuthorizedDocument(filePath);
+    if (context.pendingRead?.key === pathKey(normalized)) {
+      context.documentFormat = context.pendingRead.format;
+      // 同一路径重新加载也须取消旧一轮的延迟监听通知。
+      context.watcher.stop();
+    } else if (!context.documentPath || pathKey(context.documentPath) !== pathKey(normalized)) {
+      context.documentFormat = null;
+    }
+    context.pendingRead = null;
+    context.folderSearch?.abort();
     context.documentPath = normalized;
     context.watcher.watch(normalized);
     recordRecentDocument(normalized);
@@ -673,6 +822,8 @@ ipcMain.on('document:stopWatching', (event) => {
   const context = getWindowContext(event);
   if (context) {
     context.documentPath = null;
+    context.folderSearch?.abort();
+    context.documentFormat = context.pendingRead = null;
     context.watcher.stop();
   }
 });
@@ -693,7 +844,10 @@ ipcMain.on('backup:write', (event, session) => {
   const context = getWindowContext(event);
   if (!context || !context.dirty || context.recoverySession) return;
   try {
-    writeSessionBackup(app.getPath('userData'), session, context.backupId);
+    const format = context.documentFormat;
+    writeSessionBackup(app.getPath('userData'), {
+      ...session, documentFormat: format?.legacyRecovery ? null : format
+    }, context.backupId);
   } catch (error) {
     console.warn('写入崩溃恢复备份失败:', error);
   }
@@ -726,15 +880,34 @@ ipcMain.handle('backup:confirmRestore', async (event) => {
     title: u.dialogs.restoreTitle,
     message: u.dialogs.restoreMessage,
     detail: detailParts.join('\n') + '\n\n' + u.dialogs.restorePrompt,
-    buttons: [u.dialogs.restore, u.dialogs.discard],
+    buttons: [u.dialogs.restore, u.dialogs.discard, u.dialogs.later],
     defaultId: 0,
-    cancelId: 1,
+    cancelId: 2,
     noLink: true
   });
   if (context.window.isDestroyed()) return 'discard';
-  if (result.response === 0 && info.filePath) authorizeDocument(normalizeDocumentPath(info.filePath));
-  // 先保护恢复内容，再回复渲染器，避免接管空档被当成干净窗口关闭。
-  if (result.response === 0) context.dirty = true;
+  if (result.response !== 0 && result.response !== 1) {
+    // 此窗口以后的编辑、清理和关闭都只能触及新的备份编号。
+    context.backupId = randomUUID();
+    context.recoverySession = null;
+    return 'later';
+  }
+  if (result.response === 0) {
+    context.dirty = true;
+    if (info.filePath) {
+      const normalized = normalizeDocumentPath(info.filePath);
+      authorizeDocument(normalized);
+      let format = info.documentFormat;
+      if (!format) {
+        // 旧版没有保存原始文件哈希。手动保存沿用恢复时基线，禁止静默覆盖。
+        try {
+          const { encoding, hadBom, eol, version } = await readDocumentContent(normalized);
+          format = { encoding, hadBom, eol, version, legacyRecovery: true };
+        } catch (_) { format = null; }
+      }
+      context.pendingRead = { key: pathKey(normalized), format };
+    }
+  }
   context.recoverySession = null;
   if (result.response !== 0) clearSessionBackup(app.getPath('userData'), context.backupId);
   return result.response === 0 ? 'restore' : 'discard';
@@ -746,12 +919,46 @@ ipcMain.handle('recent:get', (event) => {
 });
 
 // ============ 打印与导出 ============
-// 独立隐藏窗口统一渲染：白底、等 Mermaid 渲染完成，PDF/HTML/打印共用一条管线。
-let printWindow = null;
+const imageTypes = {
+  '.png': 'png', '.jpeg': 'jpeg', '.jpg': 'jpeg', '.gif': 'gif',
+  '.bmp': 'bmp', '.webp': 'webp', '.svg': 'svg+xml'
+};
 
-async function runPrintPipeline(markdown, action) {
-  if (printWindow && !printWindow.isDestroyed()) printWindow.destroy();
-  printWindow = new BrowserWindow({
+function insideDirectory(directory, target) {
+  const relative = path.relative(directory, target);
+  return relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
+
+// 文档的真实目录是本地图片读取边界，不能通过绝对路径、UNC 或链接读取其他目录。
+async function collectPrintImages(documentPath, sources) {
+  const entries = [];
+  if (!documentPath || !sources.length) return entries;
+  const root = await fsp.realpath(path.dirname(assertAuthorizedDocument(documentPath))).catch(() => null);
+  if (!root) return entries;
+  let budget = 100 * 1024 * 1024;
+  for (const src of sources) {
+    try {
+      const relative = decodeURIComponent(src.split(/[?#]/, 1)[0]);
+      if (relative.includes(':') || path.isAbsolute(relative) || !isSupportedImagePath(relative)) continue;
+      const candidate = path.resolve(root, relative);
+      if (!insideDirectory(root, candidate)) continue;
+      const real = await fsp.realpath(candidate);
+      if (!insideDirectory(root, real) || !isSupportedImagePath(real)) continue;
+      const stats = await fsp.stat(real);
+      if (!stats.isFile() || !stats.size || stats.size > MAX_IMAGE_BYTES || stats.size > budget) continue;
+      const bytes = await fsp.readFile(real);
+      if (bytes.length > budget || bytes.length > MAX_IMAGE_BYTES) continue;
+      budget -= bytes.length;
+      const mime = imageTypes[path.extname(real).toLowerCase()];
+      entries.push([src, 'data:image/' + mime + ';base64,' + bytes.toString('base64')]);
+    } catch (_) { /* 缺图由打印页汇总并向用户提示。 */ }
+  }
+  return entries;
+}
+
+// 每次导出独立窗口，避免同时导出两篇文档时更新了错误的预览。
+async function runPrintPipeline(markdown, action, documentPath, owner) {
+  const printWindow = new BrowserWindow({
     width: 794,
     height: 1123,
     useContentSize: true,
@@ -775,6 +982,23 @@ async function runPrintPipeline(markdown, action) {
     }
     if (!ready) throw new Error(appI18n.t(preferences.menuLanguage, 'errors.printTimeout'));
 
+    const sources = await printWindow.webContents.executeJavaScript('window.getPrintImageSources()');
+    const images = await collectPrintImages(documentPath, sources);
+    const missing = await printWindow.webContents.executeJavaScript(
+      `window.preparePrintImages(${JSON.stringify(images)}, ${action === 'html'})`
+    );
+    if (missing.length) {
+      const { dialogs } = appI18n.getDictionary(preferences.menuLanguage);
+      const response = await showMessageBoxSafe(owner, {
+        type: 'warning',
+        message: dialogs.missingImages,
+        detail: missing.slice(0, 12).map((item) => item.slice(0, 200)).join('\n'),
+        buttons: [dialogs.continue, dialogs.cancel],
+        defaultId: 1, cancelId: 1, noLink: true
+      });
+      if (response.response !== 0) return { canceled: true };
+    }
+
     if (action === 'pdf') {
       const pdfBuffer = await printWindow.webContents.printToPDF({ printBackground: true, pageSize: 'A4' });
       return { action: 'pdf', buffer: pdfBuffer };
@@ -794,8 +1018,7 @@ async function runPrintPipeline(markdown, action) {
     }
     throw new Error(appI18n.t(preferences.menuLanguage, 'errors.unknownPrintAction'));
   } finally {
-    if (printWindow && !printWindow.isDestroyed()) printWindow.destroy();
-    printWindow = null;
+    if (!printWindow.isDestroyed()) printWindow.destroy();
   }
 }
 
@@ -805,6 +1028,7 @@ function buildExportHtmlDocument(filePath, body) {
     path.join(__dirname, 'renderer', 'tui-editor', 'toastui-editor-plugin-code-syntax-highlight.css'),
     path.join(__dirname, 'renderer', 'tui-editor', 'prism.css'),
     path.join(__dirname, 'renderer', 'print.css'),
+    path.join(__dirname, 'renderer', 'paper-math.css'),
   ];
   const css = cssFiles.map((file) => {
     try {
@@ -835,10 +1059,11 @@ function buildExportHtmlDocument(filePath, body) {
 
 ipcMain.handle('print:document', async (event, markdown) => {
   const u = appI18n.getDictionary(preferences.menuLanguage);
-  if (!isCurrentRenderer(event)) return errorResult(u.errors.invalidSource);
+  const context = getWindowContext(event);
+  if (!context) return errorResult(u.errors.invalidSource);
   if (typeof markdown !== 'string') return errorResult(u.errors.invalidContent);
   try {
-    const result = await runPrintPipeline(markdown, 'print');
+    const result = await runPrintPipeline(markdown, 'print', context.documentPath, context.window);
     return { canceled: Boolean(result.canceled) };
   } catch (error) {
     return errorResult(error);
@@ -851,6 +1076,7 @@ ipcMain.handle('export:document', async (event, format, markdown, suggestedPath)
   if (!context) return errorResult(u.errors.invalidSource);
   if (typeof markdown !== 'string') return errorResult(u.errors.invalidContent);
   if (format !== 'pdf' && format !== 'html') return errorResult(u.errors.unsupportedFormat);
+  const documentPath = context.documentPath;
   try {
     const defaultPath = typeof suggestedPath === 'string' && suggestedPath.trim()
       ? suggestedPath.trim()
@@ -865,7 +1091,8 @@ ipcMain.handle('export:document', async (event, format, markdown, suggestedPath)
     if (dialogResult.canceled || !dialogResult.filePath) return { canceled: true };
     const targetPath = path.resolve(dialogResult.filePath);
 
-    const result = await runPrintPipeline(markdown, format);
+    const result = await runPrintPipeline(markdown, format, documentPath, context.window);
+    if (result.canceled) return { canceled: true };
     if (result.action === 'pdf') {
       await fsp.writeFile(targetPath, result.buffer);
     } else {
@@ -901,7 +1128,10 @@ ipcMain.handle('shell:openExternal', async (event, url) => {
 });
 
 ipcMain.handle('image:saveBlob', async (event, mdFilePath, fileName, arrayBuffer) => {
-  if (!isCurrentRenderer(event)) return errorResult(appI18n.getDictionary(preferences.menuLanguage).errors.invalidSource);
+  const ctx = getWindowContext(event);
+  if (!ctx?.documentPath || typeof mdFilePath !== 'string' || pathKey(mdFilePath) !== pathKey(ctx.documentPath)) {
+    return errorResult(appI18n.getDictionary(preferences.menuLanguage).errors.invalidSource);
+  }
   try {
     return await saveImageBuffer(mdFilePath, fileName, arrayBuffer);
   } catch (error) {
@@ -910,6 +1140,7 @@ ipcMain.handle('image:saveBlob', async (event, mdFilePath, fileName, arrayBuffer
 });
 
 function buildMenu() {
+  const label = (zh, en) => preferences.menuLanguage === 'en-US' ? en : zh;
   const isMac = process.platform === 'darwin';
   const t = getMenuLabels(preferences.menuLanguage);
   const sendCommand = (name, payload) => {
@@ -953,14 +1184,19 @@ function buildMenu() {
     {
       label: t.file,
       submenu: [
-        { label: t.new, accelerator: 'CmdOrCtrl+N', click: () => sendCommandOrStartWindow('new') },
+        { label: t.new, accelerator: 'CmdOrCtrl+N', click: () => currentWindow() ? sendCommand('new') : focusWindow(createWindow()) },
         { label: t.newWindow, accelerator: 'CmdOrCtrl+Shift+N', click: () => focusWindow(createWindow()) },
         { label: t.open, accelerator: 'CmdOrCtrl+O', click: () => sendCommandOrStartWindow('open') },
+        { label: label('快速打开', 'Quick open'), accelerator: 'CmdOrCtrl+P', click: () => sendCommand('quick') },
+        { label: label('资料库', 'Library'), accelerator: 'CmdOrCtrl+Shift+L', click: () => sendCommand('library') },
+        { label: label('关闭标签页', 'Close tab'), accelerator: 'CmdOrCtrl+W', click: () => sendCommand('closeTab') },
         // Ctrl+S 实际由 before-input-event 拦截转发；这里只显示快捷键（registerAccelerator: false）。
         { label: t.save, accelerator: 'CmdOrCtrl+S', registerAccelerator: false, click: () => currentWindow()?.webContents.send('menu:save') },
         { label: t.saveAs, accelerator: 'CmdOrCtrl+Shift+S', click: () => currentWindow()?.webContents.send('menu:saveAs') },
         { type: 'separator' },
-        { label: t.print, accelerator: 'CmdOrCtrl+P', click: () => sendCommand('print') },
+        { label: label('历史版本', 'Version history'), click: () => sendCommand('history') },
+        { label: label('图片管理', 'Manage images'), click: () => sendCommand('assets') },
+        { label: t.print, accelerator: 'CmdOrCtrl+Shift+P', click: () => sendCommand('print') },
         {
           label: t.export,
           submenu: [
@@ -975,7 +1211,8 @@ function buildMenu() {
             ...recentEntries.map((entry) => ({
               label: path.basename(entry.path),
               click: () => {
-                openDocumentWindow(entry.path);
+                if (currentWindow()) sendCommand('openTab', { path: entry.path });
+                else openDocumentWindow(entry.path);
               }
             })),
             { type: 'separator' },
@@ -983,6 +1220,7 @@ function buildMenu() {
           ] : [{ label: t.noRecent, enabled: false }]
         },
         { type: 'separator' },
+        { label: label('设置', 'Settings'), accelerator: 'CmdOrCtrl+,', click: () => sendCommand('settings') },
         isMac ? { role: 'close', label: t.close } : { role: 'quit', label: t.quit }
       ]
     },
@@ -1077,7 +1315,6 @@ function buildMenu() {
           click: () => {
             const next = !(preferences.autoSave === true);
             updatePreferences({ autoSave: next });
-            sendCommand('autoSaveChanged', { enabled: next });
           }
         },
         { type: 'separator' },
@@ -1227,7 +1464,7 @@ if (!app.requestSingleInstanceLock()) {
       ? recoveries.findIndex((record) => record.session.filePath && pathKey(record.session.filePath) === pathKey(startupPath))
       : (recoveries.length ? 0 : -1);
     const initialRecovery = recoveryIndex >= 0 ? recoveries.splice(recoveryIndex, 1)[0] : null;
-    createWindow(startupPath, initialRecovery);
+    createWindow(startupPath, initialRecovery, !startupPath && !initialRecovery && !recoveries.length);
     for (const recovery of recoveries) createWindow(null, recovery);
     deferredOpenFilePath = null;
     buildMenu();
